@@ -19,7 +19,7 @@ const parseNum = s => { const v = parseFloat(String(s || "").replace(/[٠-٩]/g,
 const KEY = "nabda.v1";
 const blank = () => ({
   settings: { lang: "ar", momName: "", babyName: "", gender: "girl", lmp: "", preWeight: null, onboarded: false },
-  kicks: [], sessions: [], meds: [], doses: {}, appts: [], questions: [], weights: []
+  kicks: [], sessions: [], meds: [], doses: {}, appts: [], questions: [], weights: [], babyWeights: []
 });
 let S = (() => {
   try { const s = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); s.settings = Object.assign(blank().settings, s.settings); return s; }
@@ -180,7 +180,8 @@ function render(animate = false) {
   $("#tabs").style.display = "";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   scr.innerHTML = { home: homeHTML, preg: pregHTML, follow: followHTML, meds: medsHTML, settings: settingsHTML }[tab]();
-  if (animate) { scr.classList.remove("enter"); void scr.offsetWidth; scr.classList.add("enter"); }
+  scr.classList.remove("enter");   // only animate on navigation, not on every refresh
+  if (animate) { void scr.offsetWidth; scr.classList.add("enter"); }
   if (tab === "settings") { bindPregEditor(scr); refreshPregSummary(); }
   if (tab === "preg") { const s = $(".strip .sel"); s && s.scrollIntoView({ inline: "center", block: "nearest" }); }
   hydratePhotos();
@@ -316,7 +317,7 @@ function pregHTML() {
 function followHTML() {
   const l = L(), segs = [["appts", l.segAppts], ["qs", l.segQs], ["weight", l.segWeight]];
   const body = followTab === "appts" ? apptsHTML() : followTab === "qs" ? questionsHTML() : weightHTML();
-  return `<div class="row between"><h1>${l.followTitle}</h1>${followTab !== "qs" ? `<button class="iconbtn" data-act="${followTab === "appts" ? "apptNew" : "weightNew"}" aria-label="+">+</button>` : ""}</div>
+  return `<div class="row between"><h1>${l.followTitle}</h1>${followTab === "appts" ? `<button class="iconbtn" data-act="apptNew" aria-label="+">+</button>` : ""}</div>
     <div class="seg">${segs.map(([k, t]) => `<button class="${followTab === k ? "on" : ""}" data-act="followTab" data-k="${k}">${t}</button>`).join("")}</div><div class="fade-in">${body}</div>`;
 }
 const openQs = () => S.questions.filter(q => !q.asked);
@@ -381,31 +382,39 @@ function questionsHTML() {
     ${!S.questions.length ? `<div class="empty"><div class="big">❓</div>${l.qEmpty}</div>` : ""}`;
 }
 function weightHTML() {
-  const l = L();
-  const pts = [...S.weights.map(w => ({ t: w.date, kg: w.kg })), ...S.appts.filter(a => a.momKg).map(a => ({ t: a.date, kg: a.momKg }))].sort((a, b) => a.t - b.t);
+  const l = L(), dshort = t => fmt(t, { day: "numeric", month: "short" });
+  const del = (act, t) => `<button class="xbtn" data-act="${act}" data-t="${t}" aria-label="✕">✕</button>`;
+  // mother
+  const pts = [...S.weights.map(w => ({ t: w.date, kg: w.kg, own: true })), ...S.appts.filter(a => a.momKg).map(a => ({ t: a.date, kg: a.momKg }))].sort((a, b) => a.t - b.t);
   const last = pts[pts.length - 1];
-  let mom = `<div class="card"><h2>${l.yourWeight}</h2>`;
+  let mom = `<div class="card"><h2>⚖️ ${l.yourWeight}</h2>`;
   if (last) {
     const gain = S.settings.preWeight ? last.kg - S.settings.preWeight : null, ys = pts.map(p => p.kg);
     mom += `<div class="row between"><span class="bignum">${esc(l.kg(num(last.kg, 1)))}</span>
       ${gain != null ? `<span class="muted small">${esc(l.gain((gain >= 0 ? "+" : "") + num(gain, 1)))}</span>` : ""}</div>
-      ${pts.length > 1 ? lineChart([{ points: pts.map(p => [p.t, p.kg]), dots: true }], { xMin: pts[0].t, xMax: last.t, yMin: Math.floor(Math.min(...ys) - 1), yMax: Math.ceil(Math.max(...ys) + 1), xLabel: v => fmt(v, { day: "numeric", month: "short" }), yLabel: v => num(v) }) : ""}
-      <div class="divider"></div>${S.weights.slice(-5).reverse().map(w => `<div class="kv small"><span class="muted">${fmt(w.date, { day: "numeric", month: "short" })}</span><span>${esc(l.kg(num(w.kg, 1)))} <button class="muted" data-act="weightDel" data-t="${w.date}">✕</button></span></div>`).join("")}`;
+      ${pts.length > 1 ? lineChart([{ points: pts.map(p => [p.t, p.kg]), dots: true }], { xMin: pts[0].t, xMax: last.t, yMin: Math.floor(Math.min(...ys) - 1), yMax: Math.ceil(Math.max(...ys) + 1), xLabel: v => dshort(v), yLabel: v => num(v) }) : ""}
+      <div class="divider"></div>${pts.slice(-6).reverse().map(p => `<div class="kv small"><span class="muted">${dshort(p.t)}${p.own ? "" : " · " + l.fromVisit}</span><span>${esc(l.kg(num(p.kg, 1)))} ${p.own ? del("weightDel", p.t) : ""}</span></div>`).join("")}`;
   } else mom += `<div class="muted small">${l.weightEmpty}</div>`;
   mom += `</div>`;
+  // baby (from scans: direct entries + visit results)
   const p = pregnancy();
-  const bpts = p ? S.appts.filter(a => a.babyG).map(a => [p.weekOn(a.date), a.babyG]).sort((a, b) => a[0] - b[0]) : [];
-  let baby = `<div class="card"><h2>${l.babyScan}</h2>`;
-  if (bpts.length) {
-    const lastB = bpts[bpts.length - 1];
-    const x0 = Math.max(4, Math.floor(bpts[0][0]) - 2), x1 = Math.min(40, Math.ceil(lastB[0]) + 4);
-    const ref = []; for (let w = x0; w <= x1; w += .5) ref.push([w, typicalWeight(w)]);
-    const yMax = Math.max(...ref.map(r => r[1]), ...bpts.map(b => b[1])) * 1.1;
-    baby += `<div class="bignum" style="font-size:24px">${esc(l.babyAt(N(lastB[1]), N(Math.floor(lastB[0]))))}</div>
-      ${lineChart([{ points: ref, width: 7, opacity: .22 }, { points: bpts, dots: true }], { xMin: x0, xMax: x1, yMin: 0, yMax, xLabel: v => l.weekShort(N(Math.round(v))), yLabel: v => N(Math.round(v)) })}
-      <div class="muted small">${l.refNote}</div>`;
+  const braw = [...S.babyWeights.map(b => ({ t: b.date, g: b.g, own: true })), ...S.appts.filter(a => a.babyG).map(a => ({ t: a.date, g: a.babyG }))].sort((a, b) => a.t - b.t);
+  let baby = `<div class="card"><h2>👶 ${l.babyScan}</h2>`;
+  if (braw.length) {
+    const lastB = braw[braw.length - 1];
+    if (p) {
+      const bpts = braw.map(b => [p.weekOn(b.t), b.g]);
+      const x0 = Math.max(4, Math.floor(bpts[0][0]) - 2), x1 = Math.min(40, Math.ceil(bpts[bpts.length - 1][0]) + 4);
+      const ref = []; for (let w = x0; w <= x1; w += .5) ref.push([w, typicalWeight(w)]);
+      const yMax = Math.max(...ref.map(r => r[1]), ...bpts.map(b => b[1])) * 1.1;
+      baby += `<div class="bignum" style="font-size:24px">${esc(l.babyAt(N(lastB.g), N(Math.floor(p.weekOn(lastB.t)))))}</div>
+        ${lineChart([{ points: ref, width: 7, opacity: .22 }, { points: bpts, dots: true }], { xMin: x0, xMax: x1, yMin: 0, yMax, xLabel: v => l.weekShort(N(Math.round(v))), yLabel: v => N(Math.round(v)) })}
+        <div class="muted small">${l.refNote}</div>`;
+    } else baby += `<div class="bignum" style="font-size:24px">${N(lastB.g)} g</div>`;
+    baby += `<div class="divider"></div>${braw.slice(-6).reverse().map(b => `<div class="kv small"><span class="muted">${dshort(b.t)}${p ? " · " + l.weekShort(N(Math.floor(p.weekOn(b.t)))) : ""}${b.own ? "" : " · " + l.fromVisit}</span><span>${esc(l.babyG(N(b.g)))} ${b.own ? del("babyWeightDel", b.t) : ""}</span></div>`).join("")}`;
   } else baby += `<div class="muted small">${l.babyEmpty}</div>`;
-  return mom + baby + `</div>`;
+  baby += `</div>`;
+  return `<div class="two" style="margin-top:0"><button class="btn" data-act="weightNew">${l.addMyWeight}</button><button class="btn soft" data-act="babyWeightNew">${l.addBabyWeight}</button></div>` + mom + baby;
 }
 
 // ---------------------------------------------------------------- meds
@@ -616,8 +625,21 @@ const actions = {
   },
   qAdd: () => { const t = $("#qNew").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: null }); save(); render(); toast(L().qSaved); },
   qDel: el => { S.questions = S.questions.filter(x => x.id !== el.dataset.id); save(); render(); },
-  weightNew: () => openSheet(L().newWeight, `<label class="field"><span>${L().todayWeight}</span><input id="wKg" inputmode="decimal"></label><button class="btn block" data-act="weightSave">${L().save}</button>`),
-  weightSave: () => { const kg = parseNum($("#wKg").value); if (kg) { S.weights.push({ date: Date.now(), kg }); S.weights.sort((a, b) => a.date - b.date); save(); } closeSheet(); },
+  weightNew: () => openSheet(L().newWeight, `<label class="field"><span>${L().todayWeight}</span><input id="wKg" inputmode="decimal" placeholder="68.5"></label>
+    <label class="field"><span>${L().dateL}</span><input id="wDate" type="date" max="${dayKey()}" value="${dayKey()}"></label><button class="btn block" data-act="weightSave">${L().save}</button>`),
+  weightSave: () => {
+    const kg = parseNum($("#wKg").value); if (!kg) return;
+    const d = $("#wDate").value ? parseDay($("#wDate").value) : new Date(); const now = new Date(); d.setHours(now.getHours(), now.getMinutes(), now.getSeconds());
+    S.weights.push({ date: d.getTime(), kg }); S.weights.sort((a, b) => a.date - b.date); save(); closeSheet(); toast(L().saved);
+  },
+  babyWeightNew: () => openSheet(L().newBabyWeight, `<label class="field"><span>${L().babyGrams}</span><input id="bG" inputmode="numeric" placeholder="600"></label>
+    <label class="field"><span>${L().dateL}</span><input id="bDate" type="date" max="${dayKey()}" value="${dayKey()}"></label><button class="btn block" data-act="babyWeightSave">${L().save}</button>`),
+  babyWeightSave: () => {
+    const g = parseNum($("#bG").value); if (!g) return;
+    const d = $("#bDate").value ? parseDay($("#bDate").value) : new Date(); d.setHours(12, 0, 0, 0);
+    S.babyWeights.push({ date: d.getTime(), g }); S.babyWeights.sort((a, b) => a.date - b.date); save(); closeSheet(); toast(L().saved);
+  },
+  babyWeightDel: el => { S.babyWeights = S.babyWeights.filter(b => b.date !== +el.dataset.t); save(); render(); },
   weightDel: el => { S.weights = S.weights.filter(w => w.date !== +el.dataset.t); save(); render(); },
   medNew: () => medForm({ id: uid(), name: "", photo: null, times: 1, onceSlot: 0, morning: 9 * 60, noon: 14 * 60, evening: 21 * 60, active: true }),
   medEdit: el => { const m = S.meds.find(x => x.id === el.dataset.id); if (m) medForm({ ...m }); },
