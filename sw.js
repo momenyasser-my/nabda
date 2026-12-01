@@ -1,5 +1,5 @@
-// Offline support: cache the app files, serve them first, refresh in the background.
-const CACHE = "nabda-v12";
+// Offline support: try the network first (so updates show right away), fall back to the cache when offline.
+const CACHE = "nabda-v13";
 const FILES = ["./", "index.html", "style.css", "i18n.js", "app.js", "manifest.webmanifest",
                "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
                "img/baby_girl.png", "img/baby_boy.png"];
@@ -12,14 +12,11 @@ self.addEventListener("activate", e => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", e => {
-  if (e.request.method !== "GET") return;
-  e.respondWith(caches.match(e.request).then(hit => {
-    const net = fetch(e.request).then(res => {
-      if (res.ok && new URL(e.request.url).origin === location.origin) {
-        const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy));
-      }
+  if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith(
+    fetch(e.request).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
       return res;
-    }).catch(() => hit);
-    return hit || net;
-  }));
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(hit => hit || caches.match("./")))
+  );
 });

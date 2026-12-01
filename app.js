@@ -122,6 +122,19 @@ function closeSheet() {
   setTimeout(() => { sh.classList.add("hidden"); sh.classList.remove("closing"); $("#sheetCard").innerHTML = ""; render(); }, 230);
 }
 const sheetOpen = () => !$("#sheet").classList.contains("hidden");
+
+// in-app confirmation (browser confirm() can be silently blocked)
+function askConfirm(message, okLabel, danger = true) {
+  return new Promise(resolve => {
+    const d = document.createElement("div");
+    d.className = "dialog";
+    d.innerHTML = `<div class="dialog-card"><p>${esc(message)}</p><div class="two">
+      <button class="btn soft" data-r="0">${L().cancel}</button><button class="btn ${danger ? "danger-solid" : ""}" data-r="1">${esc(okLabel)}</button></div></div>`;
+    document.body.appendChild(d); void d.offsetWidth; d.classList.add("open");
+    const done = v => { d.classList.remove("open"); setTimeout(() => d.remove(), 200); resolve(v); };
+    d.addEventListener("click", e => { const b = e.target.closest("[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === d) done(false); });
+  });
+}
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
 
 function setTheme() {
@@ -563,8 +576,9 @@ const actions = {
     if (i < 0) return;
     S.kicks.splice(i, 1); save(); haptic(); refreshCounts(); toast(L().removedOne);
   },
-  kickReset: () => {
-    if (!kicksOn(new Date()).length || !confirm(L().confirmReset)) return;
+  kickReset: async () => {
+    if (!kicksOn(new Date()).length) { toast(L().resetDone); return; }
+    if (!await askConfirm(L().confirmReset, L().resetToday.replace("↺ ", ""))) return;
     const k = dayKey(); S.kicks = S.kicks.filter(t => dayKey(t) !== k); save(); refreshCounts(); toast(L().resetDone);
   },
   kickDel: el => {
@@ -592,7 +606,7 @@ const actions = {
     const i = S.appts.findIndex(x => x.id === a.id); if (i >= 0) S.appts[i] = a; else S.appts.push(a);
     save(); closeSheet(); toast(L().saved);
   },
-  apptDel: el => { if (!confirm(L().confirmDelAppt)) return; const a = S.appts.find(x => x.id === el.dataset.id); if (a?.photo) delPhoto(a.photo); S.appts = S.appts.filter(x => x.id !== el.dataset.id); save(); closeSheet(); },
+  apptDel: async el => { if (!await askConfirm(L().confirmDelAppt, L().del)) return; const a = S.appts.find(x => x.id === el.dataset.id); if (a?.photo) delPhoto(a.photo); S.appts = S.appts.filter(x => x.id !== el.dataset.id); save(); closeSheet(); },
   apptICS: () => { const a = editingAppt; a.title = $("#aTitle").value; a.date = new Date($("#aDate").value).getTime() || a.date; a.doctor = $("#aDoc").value.trim(); a.place = $("#aPlace").value.trim(); apptICS(a); },
   apptAddQ: el => { const t = $("#aNewQ").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: null }); save(); $("#aNewQ").value = ""; $("#aQs").innerHTML = S.questions.filter(x => !x.asked || x.apptId === el.dataset.id).map(x => qRow(x, el.dataset.id)).join(""); },
   qToggle: el => {
@@ -616,7 +630,7 @@ const actions = {
     save(); closeSheet(); toast(L().medSaved);
   },
   medICS: () => { readMedForm(); if (!editingMed.name) { alert(L().nameNeeded); return; } medICS(editingMed); },
-  medDel: () => { if (!confirm(L().confirmDelMed)) return; const m = editingMed; if (m.photo) delPhoto(m.photo); S.meds = S.meds.filter(x => x.id !== m.id); save(); closeSheet(); },
+  medDel: async () => { if (!await askConfirm(L().confirmDelMed, L().del)) return; const m = editingMed; if (m.photo) delPhoto(m.photo); S.meds = S.meds.filter(x => x.id !== m.id); save(); closeSheet(); },
   dose: el => { const k = dayKey(), key = `${el.dataset.id}-${el.dataset.s}`; S.doses[k] ||= {}; if (S.doses[k][key]) delete S.doses[k][key]; else { S.doses[k][key] = Date.now(); haptic(); } save(); render(); },
   backup: async () => {
     const photos = {}; for (const id of [...S.meds.map(m => m.photo), ...S.appts.map(a => a.photo)].filter(Boolean)) photos[id] = await getPhoto(id);
@@ -641,7 +655,7 @@ document.addEventListener("change", async e => {
   else if (el.id === "restoreIn" && el.files[0]) {
     try {
       const data = JSON.parse(await el.files[0].text()); if (data.app !== "nabda") throw 0;
-      if (!confirm(L().restoreConfirm)) return;
+      if (!await askConfirm(L().restoreConfirm, L().restore, false)) return;
       S = Object.assign(blank(), data.state); S.settings = Object.assign(blank().settings, S.settings); save();
       for (const [id, url] of Object.entries(data.photos || {})) if (url) await putPhoto(id, url);
       render(); toast(L().restored);
