@@ -93,6 +93,7 @@ const sizeFor = w => SIZES[Math.min(40, Math.max(4, w)) - 4];
 const fruitName = s => L().fruits[s.i];
 const typicalWeight = w => { if (w < 4) return null; const lo = sizeFor(Math.floor(w)), hi = sizeFor(Math.ceil(w)); return lo.g + (hi.g - lo.g) * (w - Math.floor(w)); };
 const kicksOn = d => { const k = dayKey(d); return S.kicks.filter(t => dayKey(t) === k); };
+const GOAL = 10;   // daily target: 10 felt movements
 const medSlots = m => (m.times === 3 ? [0, 2, 1] : m.times === 2 ? [0, 1] : [m.onceSlot || 0]);   // 0 morning, 2 afternoon, 1 evening
 const slotMinutes = (m, s) => (s === 0 ? m.morning : s === 2 ? (m.noon ?? 840) : m.evening);
 const slotName = s => (s === 0 ? L().morning : s === 2 ? L().noon : L().evening);
@@ -135,7 +136,7 @@ function setTheme() {
 // ---------------------------------------------------------------- charts (plain SVG, works offline)
 function barsHTML(days) {
   const max = Math.max(1, ...days.map(d => d.n));
-  return `<div class="bars">${days.map(d => `<div class="b"><span class="val">${d.n ? N(d.n) : ""}</span>
+  return `<div class="bars">${days.map(d => `<div class="b ${d.cls || ""}"><span class="val">${d.cls === "ok" ? "✓ " : ""}${d.n ? N(d.n) : ""}</span>
       <div class="bar" style="height:${Math.max(3, (d.n / max) * 100)}%"></div><span class="lbl">${esc(d.label)}</span></div>`).join("")}</div>`;
 }
 function lineChart(series, { xMin, xMax, yMin, yMax, xLabel = v => v, yLabel = v => v }) {
@@ -186,6 +187,7 @@ function homeHTML() {
     <div class="hint">${esc(l.tapHint(babyName()))}</div>
     <div class="count"><span class="num" id="kickNum">${N(today.length)}</span><span class="lbl">${esc(l.kicksToday)}</span></div>
     <div class="muted small center" id="lastKick">${last ? esc(l.lastKick(timeOf(last))) : "&nbsp;"}</div>
+    <div id="goalLine">${goalLine(today.length)}</div>
     <div class="count-actions"><button data-act="kickMinus">${l.minusOne}</button><button data-act="kickReset">${l.resetToday}</button></div>
   </div>
   ${p ? `<div class="card preg-card press" data-tab-go="preg">
@@ -201,8 +203,15 @@ function homeHTML() {
   </div>
   <div class="card"><h2>${l.last7}</h2><div id="weekBars">${weekBars()}</div></div>`;
 }
+function goalLine(n) {
+  const l = L();
+  return n >= GOAL ? `<div class="goal ok">${esc(l.goalReached)}</div>` : `<div class="goal">${esc(l.goalLeft(N(GOAL - n)))}</div>`;
+}
 function weekBars() {
-  return barsHTML([...Array(7)].map((_, i) => { const d = addDays(new Date(), i - 6); return { n: kicksOn(d).length, label: i === 6 ? L().today : fmt(d, { weekday: "short" }) }; }));
+  return barsHTML([...Array(7)].map((_, i) => {
+    const d = addDays(new Date(), i - 6), n = kicksOn(d).length;
+    return { n, label: i === 6 ? L().today : fmt(d, { weekday: "short" }), cls: n >= GOAL ? "ok" : (i === 6 ? "" : "low") };
+  })) + `<div class="legend"><span><i class="dot ok"></i>${L().legendOk}</span><span><i class="dot low"></i>${L().legendLow}</span></div>`;
 }
 function kick() {
   S.kicks.push(Date.now()); save(); haptic();
@@ -223,6 +232,7 @@ function refreshCounts() {
   n.textContent = N(today.length); n.classList.remove("pop"); void n.offsetWidth; n.classList.add("pop");
   $("#lastKick").innerHTML = today.length ? esc(L().lastKick(timeOf(Math.max(...today)))) : "&nbsp;";
   $("#weekBars").innerHTML = weekBars();
+  const g = $("#goalLine"); if (g) g.innerHTML = goalLine(today.length);
 }
 
 // count-to-10 session
@@ -262,9 +272,9 @@ function openHistory() {
   openSheet(l.historyTitle, keys.length ? `<div class="list">${keys.map(k => `
     <details class="item" style="display:block"><summary class="row between" style="list-style:none">
       <span>${k === dayKey() ? l.today : fmt(parseDay(k), { weekday: "long", day: "numeric", month: "long" })}</span>
-      <b style="color:var(--accent)">${esc(l.kicksN(N(byDay[k].length)))}</b></summary>
+      <span class="row" style="gap:8px"><b style="color:var(--accent)">${esc(l.kicksN(N(byDay[k].length)))}</b>${byDay[k].length >= GOAL ? `<span class="badge ok">${l.dayOk}</span>` : (k === dayKey() ? "" : `<span class="badge low">${l.dayLow}</span>`)}</span></summary>
       <div class="kick-times">${byDay[k].sort((a, b) => a - b).map(t => `<span class="kt">${timeOf(t)}<button data-act="kickDel" data-t="${t}" aria-label="✕">✕</button></span>`).join("")}</div></details>`).join("")}</div>
-      <p class="muted small" style="margin:10px 4px 0">${l.tapToRemove}<br>${l.autoNote}</p>`
+      <p class="muted small" style="margin:10px 4px 0">${l.lowNote}<br>${l.tapToRemove}<br>${l.autoNote}</p>`
     : `<div class="empty"><div class="big">♡</div>${l.noKicks}</div>`);
 }
 
@@ -562,7 +572,7 @@ const actions = {
     S.kicks.splice(i, 1); save(); haptic();
     const det = el.closest("details"); const open = det && det.open;
     el.closest(".kt").remove();
-    if (det) { const n = det.querySelectorAll(".kt").length; det.querySelector("summary b").textContent = L().kicksN(N(n)); if (!n) det.remove(); else det.open = open; }
+    if (det) { const n = det.querySelectorAll(".kt").length; det.querySelector("summary b").textContent = L().kicksN(N(n)); if (n < GOAL) det.querySelector(".badge.ok")?.remove(); if (!n) det.remove(); else det.open = open; }
     toast(L().removedOne);
   },
   week: el => { selWeek = +el.dataset.w; render(); },
@@ -640,6 +650,12 @@ document.addEventListener("change", async e => {
 });
 document.addEventListener("input", e => { const k = e.target.dataset.set; if (k === "babyName" || k === "momName") { S.settings[k] = e.target.value; save(); } });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetOpen()) render(); });
+
+// new day = counter back to zero, even if the app stays open past midnight
+(function midnight() {
+  const now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2);
+  setTimeout(() => { if (!sheetOpen()) render(); midnight(); }, next - now);
+})();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
 render(true);

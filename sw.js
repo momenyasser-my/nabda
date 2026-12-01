@@ -1,5 +1,5 @@
 // Offline support: cache the app files, serve them first, refresh in the background.
-const CACHE = "nabda-v11";
+const CACHE = "nabda-v12";
 const FILES = ["./", "index.html", "style.css", "i18n.js", "app.js", "manifest.webmanifest",
                "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
                "img/baby_girl.png", "img/baby_boy.png"];
