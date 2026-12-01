@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>نبضة</title>
+<meta name="theme-color" content="#FBEAF0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="نبضة">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-gender="girl">
+  <main id="screen"></main>
+  <nav id="tabs">
+    <button data-tab="home"><span class="ti">♥</span><span class="tl">الحركات</span></button>
+    <button data-tab="preg"><span class="ti">◷</span><span class="tl">الحمل</span></button>
+    <button data-tab="follow"><span class="ti">⌁</span><span class="tl">المتابعة</span></button>
+    <button data-tab="meds"><span class="ti">✚</span><span class="tl">الأدوية</span></button>
+    <button data-tab="settings"><span class="ti">⚙</span><span class="tl">الإعدادات</span></button>
+  </nav>
+  <div id="sheet" class="sheet hidden"><div class="sheet-card" id="sheetCard"></div></div>
+  <div id="toast" class="toast hidden"></div>
+  <!-- iOS 18+ gives a light haptic when a switch toggles; we click this hidden one on every kick -->
+  <label id="hapticLbl" class="haptic" aria-hidden="true"><input type="checkbox" switch id="hapticSw"></label>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

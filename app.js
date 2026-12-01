@@ -1,0 +1,623 @@
+/* نبضة — pregnancy companion (offline web app). All data stays on the phone. Text lives in i18n.js. */
+"use strict";
+
+// ---------------------------------------------------------------- helpers
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = n => String(n).padStart(2, "0");
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const dayKey = (d = new Date()) => { d = new Date(d); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const parseDay = k => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+const dayDiff = (a, b) => Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 864e5);
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const toLocalInput = d => { d = new Date(d); return `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const minutesToHHMM = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+const hhmmToMinutes = (s, fallback = 0) => { if (!s || !s.includes(":")) return fallback; const [h, m] = s.split(":").map(Number); return h * 60 + m; };
+const parseNum = s => { const v = parseFloat(String(s || "").replace(/[٠-٩]/g, c => "٠١٢٣٤٥٦٧٨٩".indexOf(c)).replace(",", ".")); return isFinite(v) ? v : null; };
+
+// ---------------------------------------------------------------- state
+const KEY = "nabda.v1";
+const blank = () => ({
+  settings: { lang: "ar", momName: "", babyName: "", gender: "girl", lmp: "", preWeight: null, onboarded: false },
+  kicks: [], sessions: [], meds: [], doses: {}, appts: [], questions: [], weights: []
+});
+let S = (() => {
+  try { const s = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); s.settings = Object.assign(blank().settings, s.settings); return s; }
+  catch { return blank(); }
+})();
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { alert(L().storageFull); } };
+
+// language
+const L = () => I18N[S.settings.lang] || I18N.ar;
+const num = (n, frac = 0) => new Intl.NumberFormat(L().locale, { maximumFractionDigits: frac }).format(n);
+const N = n => num(n);
+const fmt = (d, o) => new Intl.DateTimeFormat(L().locale, o).format(d instanceof Date ? d : new Date(d));
+const timeOf = d => fmt(d, { hour: "numeric", minute: "2-digit" });
+const longDate = d => fmt(d, { day: "numeric", month: "long", year: "numeric" });
+const timeLabel = m => { const d = new Date(); d.setHours(Math.floor(m / 60), m % 60, 0, 0); return timeOf(d); };
+
+// photos live in IndexedDB (too big for localStorage)
+const idb = new Promise(res => {
+  const r = indexedDB.open("nabda", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("photos");
+  r.onsuccess = () => res(r.result); r.onerror = () => res(null);
+});
+const photoCache = {};
+async function putPhoto(id, url) { photoCache[id] = url; const db = await idb; if (db) db.transaction("photos", "readwrite").objectStore("photos").put(url, id); }
+async function getPhoto(id) {
+  if (photoCache[id]) return photoCache[id];
+  const db = await idb; if (!db) return null;
+  return new Promise(res => { const q = db.transaction("photos").objectStore("photos").get(id); q.onsuccess = () => { photoCache[id] = q.result; res(q.result); }; q.onerror = () => res(null); });
+}
+async function delPhoto(id) { delete photoCache[id]; const db = await idb; if (db) db.transaction("photos", "readwrite").objectStore("photos").delete(id); }
+async function hydratePhotos(root = document) {
+  for (const img of root.querySelectorAll("img[data-photo]")) { const src = await getPhoto(img.dataset.photo); if (src) { img.src = src; img.hidden = false; } }
+}
+function readImage(file, maxSide = 1000) {
+  return new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const c = document.createElement("canvas"); c.width = img.width * k; c.height = img.height * k;
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", 0.78));
+      };
+      img.onerror = () => res(null); img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+// ---------------------------------------------------------------- domain
+const babyName = () => (S.settings.babyName || "").trim() || L().babyDefault[S.settings.gender];
+function pregnancy(now = new Date()) {
+  if (!S.settings.lmp) return null;
+  const lmp = parseDay(S.settings.lmp);
+  const total = Math.max(0, dayDiff(lmp, now));
+  const weeks = Math.floor(total / 7), days = total % 7, due = addDays(lmp, 280);
+  return { lmp, total, weeks, days, due, daysLeft: Math.max(0, 280 - total), progress: Math.min(1, total / 280),
+    trimester: L().trimesters[weeks < 14 ? 0 : weeks < 28 ? 1 : 2], weekOn: d => dayDiff(lmp, new Date(d)) / 7 };
+}
+const lmpFromWeeks = (w, d) => dayKey(addDays(new Date(), -(w * 7 + d)));
+const lmpFromDue = due => dayKey(addDays(parseDay(due), -280));
+
+const SIZES = [[4, "🌱", .1, 0], [5, "🌱", .2, 0], [6, "🫘", .6, 0], [7, "🫐", 1.3, 1], [8, "🫘", 1.6, 1], [9, "🍇", 2.3, 2], [10, "🌴", 3.1, 4],
+  [11, "🟣", 4.1, 7], [12, "🍋", 5.4, 14], [13, "🫛", 7.4, 23], [14, "🍋", 8.7, 43], [15, "🍎", 10.1, 70], [16, "🥑", 11.6, 100], [17, "🔴", 13, 140],
+  [18, "🫑", 14.2, 190], [19, "🍅", 15.3, 240], [20, "🍌", 25.6, 300], [21, "🥕", 26.7, 360], [22, "🥭", 27.8, 430], [23, "🥭", 28.9, 500],
+  [24, "🌽", 30, 600], [25, "🥦", 34.6, 660], [26, "🥬", 35.6, 760], [27, "🥬", 36.6, 875], [28, "🍆", 37.6, 1000], [29, "🎃", 38.6, 1150],
+  [30, "🥬", 39.9, 1320], [31, "🥥", 41.1, 1500], [32, "🥒", 42.4, 1700], [33, "🍍", 43.7, 1920], [34, "🍈", 45, 2150], [35, "🍈", 46.2, 2380],
+  [36, "🥬", 47.4, 2620], [37, "🥬", 48.6, 2860], [38, "🧅", 49.8, 3080], [39, "🍉", 50.7, 3290], [40, "🍉", 51.2, 3460]]
+  .map(([week, emoji, cm, g], i) => ({ week, emoji, cm, g, i }));
+const sizeFor = w => SIZES[Math.min(40, Math.max(4, w)) - 4];
+const fruitName = s => L().fruits[s.i];
+const typicalWeight = w => { if (w < 4) return null; const lo = sizeFor(Math.floor(w)), hi = sizeFor(Math.ceil(w)); return lo.g + (hi.g - lo.g) * (w - Math.floor(w)); };
+const kicksOn = d => { const k = dayKey(d); return S.kicks.filter(t => dayKey(t) === k); };
+const medSlots = m => (m.times === 2 ? [0, 1] : [m.onceSlot || 0]);
+const slotMinutes = (m, s) => (s === 0 ? m.morning : m.evening);
+const slotName = s => (s === 0 ? L().morning : L().evening);
+
+// ---------------------------------------------------------------- UI plumbing
+let tab = "home", followTab = "appts", selWeek = null, editingAppt = null, editingMed = null;
+function haptic() { try { $("#hapticLbl").click(); } catch { } if (navigator.vibrate) navigator.vibrate(12); }
+let toastTimer;
+function toast(text, actionLabel, action) {
+  const t = $("#toast");
+  t.innerHTML = `<span>${esc(text)}</span>${actionLabel ? `<button id="toastBtn">${esc(actionLabel)}</button>` : ""}`;
+  t.classList.remove("hidden", "out"); void t.offsetWidth; t.classList.add("in");
+  if (actionLabel) $("#toastBtn").onclick = () => { action(); hideToast(); };
+  clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 4000);
+}
+function hideToast() { const t = $("#toast"); t.classList.add("out"); setTimeout(() => t.classList.add("hidden"), 200); }
+function openSheet(title, html, onOpen) {
+  const sh = $("#sheet");
+  $("#sheetCard").innerHTML = `<div class="grabber"></div><div class="sheet-head"><h2>${esc(title)}</h2><button class="btn soft sm" data-act="closeSheet">${L().close}</button></div>${html}`;
+  sh.classList.remove("hidden", "closing"); void sh.offsetWidth; sh.classList.add("open");
+  hydratePhotos($("#sheetCard")); onOpen && onOpen($("#sheetCard"));
+}
+function closeSheet() {
+  const sh = $("#sheet"); stopSessionTimer();
+  sh.classList.remove("open"); sh.classList.add("closing");
+  setTimeout(() => { sh.classList.add("hidden"); sh.classList.remove("closing"); $("#sheetCard").innerHTML = ""; render(); }, 230);
+}
+const sheetOpen = () => !$("#sheet").classList.contains("hidden");
+$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
+
+function setTheme() {
+  const l = L();
+  document.documentElement.lang = S.settings.lang; document.documentElement.dir = l.dir;
+  document.body.dataset.gender = S.settings.gender;
+  const soft = getComputedStyle(document.body).getPropertyValue("--accent-soft").trim();
+  document.querySelector('meta[name="theme-color"]').content = soft || "#FBEAF0";
+  document.querySelectorAll("#tabs button").forEach(b => { b.querySelector(".tl").textContent = l.tabs[b.dataset.tab]; });
+}
+
+// ---------------------------------------------------------------- charts (plain SVG, works offline)
+function barsHTML(days) {
+  const max = Math.max(1, ...days.map(d => d.n));
+  return `<div class="bars">${days.map(d => `<div class="b"><span class="val">${d.n ? N(d.n) : ""}</span>
+      <div class="bar" style="height:${Math.max(3, (d.n / max) * 100)}%"></div><span class="lbl">${esc(d.label)}</span></div>`).join("")}</div>`;
+}
+function lineChart(series, { xMin, xMax, yMin, yMax, xLabel = v => v, yLabel = v => v }) {
+  const W = 320, H = 170, Lp = 38, R = 8, T = 10, B = 22;
+  if (yMax === yMin) { yMax += 1; yMin -= 1; }
+  const X = x => Lp + (x - xMin) / (xMax - xMin || 1) * (W - Lp - R);
+  const Y = y => T + (1 - (y - yMin) / (yMax - yMin)) * (H - T - B);
+  const grid = [0, .5, 1].map(f => { const v = yMin + (yMax - yMin) * f; return `<line x1="${Lp}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${Lp - 4}" y="${Y(v) + 4}" font-size="10" text-anchor="end" fill="var(--muted)">${esc(yLabel(v))}</text>`; }).join("");
+  const xl = `<text x="${Lp}" y="${H - 6}" font-size="10" fill="var(--muted)">${esc(xLabel(xMin))}</text><text x="${W - R}" y="${H - 6}" font-size="10" text-anchor="end" fill="var(--muted)">${esc(xLabel(xMax))}</text>`;
+  const lines = series.map(s => {
+    if (!s.points.length) return "";
+    const d = s.points.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ");
+    const dots = s.dots ? s.points.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4" fill="var(--accent)"/>`).join("") : "";
+    return `<path class="draw" pathLength="1" d="${d}" fill="none" stroke="var(--accent)" stroke-opacity="${s.opacity ?? 1}" stroke-width="${s.width ?? 2.5}" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
+  }).join("");
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="direction:ltr">${grid}${xl}${lines}</svg>`;
+}
+
+// ---------------------------------------------------------------- baby artwork (girl has a bow; boy / unknown in blue)
+const babySrc = () => (S.settings.gender === "girl" ? "img/baby_girl.png" : "img/baby_boy.png");
+const babyImg = (size = 210) => `<img class="baby" src="${babySrc()}" width="${size}" height="${size}" alt="" draggable="false">`;
+
+// ---------------------------------------------------------------- render
+function render(animate = false) {
+  setTheme();
+  const scr = $("#screen");
+  if (!S.settings.onboarded) { $("#tabs").style.display = "none"; scr.innerHTML = onboardingHTML(); bindPregEditor(scr); return; }
+  $("#tabs").style.display = "";
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  scr.innerHTML = { home: homeHTML, preg: pregHTML, follow: followHTML, meds: medsHTML, settings: settingsHTML }[tab]();
+  if (animate) { scr.classList.remove("enter"); void scr.offsetWidth; scr.classList.add("enter"); }
+  if (tab === "settings") { bindPregEditor(scr); refreshPregSummary(); }
+  if (tab === "preg") { const s = $(".strip .sel"); s && s.scrollIntoView({ inline: "center", block: "nearest" }); }
+  hydratePhotos();
+}
+const isStandalone = () => window.navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+
+function homeHTML() {
+  const l = L(), p = pregnancy(), today = kicksOn(new Date());
+  const last = today.length ? Math.max(...today) : null;
+  const greet = new Date().getHours() < 12 ? l.goodMorning : l.goodEvening;
+  return `
+  <div class="hero">
+    <div class="hero-top"><div><div class="hello-sub">${esc(greet)}${S.settings.momName ? (S.settings.lang === "en" ? "," : " يا") : ""}</div>
+      <div class="hello-name">${esc(S.settings.momName || "")}</div></div>
+      ${p ? `<div class="day-pill">${esc(l.dayN(N(p.total)))}</div>` : ""}</div>
+    <div class="belly-wrap" id="bellyWrap"><div class="belly" data-act="kick">${babyImg()}</div></div>
+    <div class="hint">${esc(l.tapHint(babyName()))}</div>
+    <div class="count"><span class="num" id="kickNum">${N(today.length)}</span><span class="lbl">${esc(l.kicksToday)}</span></div>
+    <div class="muted small center" id="lastKick">${last ? esc(l.lastKick(timeOf(last))) : "&nbsp;"}</div>
+  </div>
+  ${p ? `<div class="card preg-card press" data-tab-go="preg">
+      <div class="row between"><b class="big">${esc(l.weeksDaysPregnant(N(p.weeks), N(p.days)))}</b><span class="chev">›</span></div>
+      <div class="muted">${esc(p.trimester)}</div>
+      <div class="row between" style="margin-top:8px"><span>${esc(l.dueOn(longDate(p.due)))}</span><span class="link" data-act="editPreg">${l.edit}</span></div>
+      <div class="progress" style="margin-top:10px"><div style="width:${(p.progress * 100).toFixed(1)}%"></div></div>
+      <div class="muted small" style="margin-top:6px">${esc(l.daysToGo(N(p.daysLeft)))}</div>
+    </div>` : `<div class="card press" data-act="editPreg"><b>${esc(l.setPregnancy)}</b><div class="link" style="margin-top:6px">${l.setNow} ›</div></div>`}
+  <div class="two">
+    <button class="btn" data-act="session">${l.countTo10}</button>
+    <button class="btn line" data-act="history">${l.history}</button>
+  </div>
+  <div class="card"><h2>${l.last7}</h2><div id="weekBars">${weekBars()}</div></div>`;
+}
+function weekBars() {
+  return barsHTML([...Array(7)].map((_, i) => { const d = addDays(new Date(), i - 6); return { n: kicksOn(d).length, label: i === 6 ? L().today : fmt(d, { weekday: "short" }) }; }));
+}
+function kick() {
+  S.kicks.push(Date.now()); save(); haptic();
+  const belly = $(".belly"), wrap = $("#bellyWrap");
+  belly.classList.remove("kick"); void belly.offsetWidth; belly.classList.add("kick");
+  const r = document.createElement("div"); r.className = "ripple"; wrap.appendChild(r); setTimeout(() => r.remove(), 950);
+  for (let i = 0; i < 4; i++) {
+    const h = document.createElement("div"); h.className = "float-heart"; h.textContent = "♥";
+    h.style.left = (100 + Math.random() * 40) + "px"; h.style.top = "90px";
+    h.style.setProperty("--dx", (Math.random() * 80 - 40) + "px"); h.style.animationDelay = i * 70 + "ms";
+    wrap.appendChild(h); setTimeout(() => h.remove(), 1400);
+  }
+  refreshCounts();
+  toast(L().kickSaved, L().undo, () => { S.kicks.pop(); save(); refreshCounts(); });
+}
+function refreshCounts() {
+  const today = kicksOn(new Date()), n = $("#kickNum"); if (!n) return;
+  n.textContent = N(today.length); n.classList.remove("pop"); void n.offsetWidth; n.classList.add("pop");
+  $("#lastKick").innerHTML = today.length ? esc(L().lastKick(timeOf(Math.max(...today)))) : "&nbsp;";
+  $("#weekBars").innerHTML = weekBars();
+}
+
+// count-to-10 session
+let session = null, sessionTimer = null;
+function stopSessionTimer() { clearInterval(sessionTimer); sessionTimer = null; }
+const mmss = ms => { const s = Math.floor(ms / 1000); return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
+function openSession() {
+  session = null; const l = L(), past = S.sessions.slice(-8).reverse();
+  openSheet(l.sessTitle, `<div id="sess"><div class="center" style="padding:6px 0 4px"><div style="font-size:52px">⏱</div>
+    <p class="muted">${l.sessIntro}</p><button class="btn block" data-act="sessStart">${l.sessStart}</button></div>
+    ${past.length ? `<div class="sec-title">${l.pastSessions}</div><div class="list">${past.map(s => `<div class="item"><span class="grow">${fmt(s.start, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span><b style="color:var(--accent);direction:ltr">${mmss(s.end - s.start)}</b></div>`).join("")}</div>` : ""}</div>`);
+}
+function sessionHTML() {
+  const l = L(), done = session.end != null;
+  return `<div class="timer" id="sessTime">${mmss((session.end || Date.now()) - session.start)}</div>
+    <div class="center muted" style="margin:4px 0 10px">${l.ofTen(N(session.count))}</div>
+    <div class="progress"><div style="width:${session.count * 10}%"></div></div>
+    <div class="belly-wrap small-belly"><div class="belly" data-act="sessTap">${babyImg(150)}</div></div>
+    <div class="center hint">${done ? l.sessDone : l.tapEach}</div>
+    ${done ? `<div class="card center"><b style="color:var(--accent)">${l.bravo(mmss(session.end - session.start))}</b><div class="muted small" style="margin-top:6px">${l.bravoNote}</div></div>` : ""}`;
+}
+function sessStart() {
+  session = { start: Date.now(), count: 0, end: null }; $("#sess").innerHTML = sessionHTML();
+  sessionTimer = setInterval(() => { const t = $("#sessTime"); if (t && session && !session.end) t.textContent = mmss(Date.now() - session.start); }, 500);
+}
+function sessTap() {
+  if (!session || session.end) return;
+  session.count++; S.kicks.push(Date.now()); haptic();
+  if (session.count >= 10) { session.end = Date.now(); S.sessions.push({ start: session.start, end: session.end }); stopSessionTimer(); }
+  save(); $("#sess").innerHTML = sessionHTML();
+  $("#sess .belly").classList.add("kick");
+}
+function openHistory() {
+  const l = L(), byDay = {};
+  S.kicks.forEach(t => (byDay[dayKey(t)] ||= []).push(t));
+  const keys = Object.keys(byDay).sort().reverse();
+  openSheet(l.historyTitle, keys.length ? `<div class="list">${keys.map(k => `
+    <details class="item" style="display:block"><summary class="row between" style="list-style:none">
+      <span>${k === dayKey() ? l.today : fmt(parseDay(k), { weekday: "long", day: "numeric", month: "long" })}</span>
+      <b style="color:var(--accent)">${esc(l.kicksN(N(byDay[k].length)))}</b></summary>
+      <div class="muted small" style="margin-top:8px;line-height:1.9">${byDay[k].sort((a, b) => a - b).map(timeOf).join(" · ")}</div></details>`).join("")}</div>`
+    : `<div class="empty"><div class="big">♡</div>${l.noKicks}</div>`);
+}
+
+function pregHTML() {
+  const l = L(), p = pregnancy();
+  if (!p) return `<h1>${l.pregTitle}</h1><div class="empty"><div class="big">🗓</div>${l.pregEmpty}<br><br><button class="btn" data-tab-go="settings">${l.goSettings}</button></div>`;
+  const w = selWeek ?? p.weeks, s = sizeFor(w), C = 2 * Math.PI * 100;
+  return `<h1>${l.pregTitle}</h1>
+  <div class="ring"><svg viewBox="0 0 230 230"><circle cx="115" cy="115" r="100" fill="none" stroke="var(--accent-soft)" stroke-width="18"/>
+    <circle class="ring-fill" cx="115" cy="115" r="100" fill="none" stroke="var(--accent)" stroke-width="18" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p.progress)}" style="--c:${C}"/></svg>
+    <div class="in"><span class="muted small">${l.youAreIn}</span><span class="wk">${esc(l.weekBig(N(p.weeks)))}</span><b>${esc(l.andDays(N(p.days)))}</b><span class="muted small">${N(Math.round(p.progress * 100))}%</span></div></div>
+  <div class="card">
+    <div class="kv"><span class="muted">${l.due}</span><b>${longDate(p.due)}</b></div><div class="divider"></div>
+    <div class="kv"><span class="muted">${l.left}</span><b>${esc(l.daysN(N(p.daysLeft)))}</b></div><div class="divider"></div>
+    <div class="kv"><span class="muted">${l.stage}</span><b>${esc(p.trimester)}</b></div>
+  </div>
+  <div class="card"><div class="size"><div class="emoji">${s.emoji}</div><div>
+    <div class="muted small">${esc(w === p.weeks ? l.sizeNow(babyName()) : l.inWeek(N(s.week)))}</div>
+    <div class="fruit">${esc(l.asBig(fruitName(s)))}</div>
+    <div style="color:var(--accent)">${esc(l.approx(num(s.cm, 1), s.g >= 1 ? N(s.g) : ""))}</div></div></div>
+    <div class="muted small" style="margin-top:10px">${esc(l.sizeNote(babyName()))}</div></div>
+  <div class="strip">${SIZES.map(z => `<button class="${z.week === w ? "sel" : ""} ${z.week === p.weeks ? "cur" : ""}" data-act="week" data-w="${z.week}"><span>${z.emoji}</span>${N(z.week)}</button>`).join("")}</div>`;
+}
+
+// ---------------------------------------------------------------- follow-up
+function followHTML() {
+  const l = L(), segs = [["appts", l.segAppts], ["qs", l.segQs], ["weight", l.segWeight]];
+  const body = followTab === "appts" ? apptsHTML() : followTab === "qs" ? questionsHTML() : weightHTML();
+  return `<div class="row between"><h1>${l.followTitle}</h1>${followTab !== "qs" ? `<button class="iconbtn" data-act="${followTab === "appts" ? "apptNew" : "weightNew"}" aria-label="+">+</button>` : ""}</div>
+    <div class="seg">${segs.map(([k, t]) => `<button class="${followTab === k ? "on" : ""}" data-act="followTab" data-k="${k}">${t}</button>`).join("")}</div><div class="fade-in">${body}</div>`;
+}
+const openQs = () => S.questions.filter(q => !q.asked);
+function apptsHTML() {
+  const l = L(), now = Date.now(), list = [...S.appts].sort((a, b) => a.date - b.date);
+  const up = list.filter(a => a.date >= now), past = list.filter(a => a.date < now).reverse();
+  if (!list.length) return `<div class="empty"><div class="big">🩺</div>${l.apptEmpty}<br><br><button class="btn" data-act="apptNew">${l.addAppt}</button></div>`;
+  const row = a => `<div class="item press" data-act="apptEdit" data-id="${a.id}"><div class="grow"><div class="row between"><b>${esc(a.title)}</b><span class="muted small">${fmt(a.date, { day: "numeric", month: "short" })}</span></div>
+    ${(a.momKg || a.babyG) ? `<div class="small" style="color:var(--accent)">${[a.momKg ? l.youKg(num(a.momKg, 1)) : "", a.babyG ? l.babyG(N(a.babyG)) : ""].filter(Boolean).join(" · ")}</div>` : ""}
+    ${a.notes ? `<div class="muted small">${esc(a.notes).slice(0, 90)}</div>` : ""}</div></div>`;
+  let html = "";
+  if (up[0]) {
+    const a = up[0], d = dayDiff(new Date(), new Date(a.date)), q = openQs().length;
+    html += `<div class="card next press" data-act="apptEdit" data-id="${a.id}">
+      <div class="small" style="color:var(--accent);font-weight:700">${d === 0 ? l.nextToday : d === 1 ? l.nextTomorrow : l.nextIn(N(d))}</div>
+      <div class="big" style="margin:4px 0">${esc(a.title)}</div>
+      <div>🗓 ${fmt(a.date, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}</div>
+      ${a.doctor || a.place ? `<div>📍 ${esc([a.doctor, a.place].filter(Boolean).join(", "))}</div>` : ""}
+      ${q ? `<div style="color:var(--accent);margin-top:4px">❓ ${l.qReady(N(q))}</div>` : ""}</div>`;
+  }
+  if (up.length > 1) html += `<div class="sec-title">${l.upcoming}</div><div class="list">${up.slice(1).map(row).join("")}</div>`;
+  if (past.length) html += `<div class="sec-title">${l.pastVisits}</div><div class="list">${past.map(row).join("")}</div>`;
+  return html;
+}
+function apptForm(a) {
+  editingAppt = a;
+  const l = L(), isNew = !S.appts.some(x => x.id === a.id);
+  const types = [...new Set([...l.visitTypes, a.title])];
+  const qs = S.questions.filter(q => !q.asked || q.apptId === a.id);
+  openSheet(isNew ? l.newAppt : l.apptDetails, `
+    <label class="field"><span>${l.visitType}</span><select id="aTitle">${types.map(t => `<option ${t === a.title ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+    <label class="field"><span>${l.dateTime}</span><input id="aDate" type="datetime-local" value="${toLocalInput(a.date)}"></label>
+    <label class="field"><span>${l.doctor}</span><input id="aDoc" value="${esc(a.doctor)}"></label>
+    <label class="field"><span>${l.place}</span><input id="aPlace" value="${esc(a.place)}"></label>
+    <button class="btn soft block" data-act="apptICS">${l.apptCal}</button>
+    <div class="sec-title">${l.myQs}</div>
+    <div class="list" id="aQs">${qs.map(q => qRow(q, a.id)).join("") || `<div class="item muted small">${l.noQs}</div>`}</div>
+    <div class="row" style="margin-top:8px"><label class="field grow" style="margin:0"><input id="aNewQ" placeholder="${l.newQ}"></label><button class="iconbtn" data-act="apptAddQ" data-id="${a.id}">+</button></div>
+    <div class="sec-title">${l.visitResult}</div>
+    <label class="field"><span>${l.yourKg}</span><input id="aMom" inputmode="decimal" value="${a.momKg ?? ""}"></label>
+    <label class="field"><span>${l.babyWeight}</span><input id="aBaby" inputmode="numeric" value="${a.babyG ?? ""}"></label>
+    <label class="field"><span>${l.notes}</span><textarea id="aNotes">${esc(a.notes)}</textarea></label>
+    <label class="btn line block">${l.sonar(!!a.photo)}<input id="aPhoto" type="file" accept="image/*" hidden></label>
+    ${a.photo ? `<img class="photo-prev" data-photo="${a.photo}" hidden alt="">` : ""}
+    <div class="two" style="margin-top:16px"><button class="btn" data-act="apptSave">${l.save}</button>
+    ${isNew ? `<button class="btn soft" data-act="closeSheet">${l.cancel}</button>` : `<button class="btn danger" data-act="apptDel" data-id="${a.id}">${l.del}</button>`}</div>
+    <p class="muted small">${l.babyWeightNote}</p>`, card => {
+    card.querySelector("#aPhoto").onchange = async e => { const f = e.target.files[0]; if (!f) return; const pid = uid(); await putPhoto(pid, await readImage(f, 1400)); a._newPhoto = pid; toast(L().sonarAdded); };
+  });
+}
+function qRow(q, apptId) {
+  return `<div class="item" style="align-items:flex-start"><button class="check ${q.asked ? "on" : ""}" data-act="qToggle" data-id="${q.id}" data-appt="${apptId || ""}">${q.asked ? "✓" : ""}</button>
+    <div class="grow"><div>${esc(q.text)}</div>${q.asked ? `<input class="small answer" placeholder="${L().answer}" data-answer="${q.id}" value="${esc(q.answer)}">` : ""}</div></div>`;
+}
+function questionsHTML() {
+  const l = L(), open = openQs(), asked = S.questions.filter(q => q.asked).reverse();
+  const next = [...S.appts].filter(a => a.date >= Date.now()).sort((a, b) => a.date - b.date)[0];
+  return `<div class="row"><label class="field grow" style="margin:0"><input id="qNew" placeholder="${l.qPlaceholder}"></label><button class="iconbtn" data-act="qAdd">+</button></div>
+    <p class="muted small" style="margin:8px 4px">${l.qNote}</p>
+    ${open.length ? `<div class="sec-title">${l.forNext(N(open.length))}</div><div class="list">${open.map(q => qRow(q, next && next.id)).join("")}</div>` : ""}
+    ${asked.length ? `<div class="sec-title">${l.asked}</div><div class="list">${asked.map(q => { const a = S.appts.find(x => x.id === q.apptId); return `<div class="item" style="display:block"><b>${esc(q.text)}</b>${q.answer ? `<div class="muted small" style="margin-top:4px">${esc(q.answer)}</div>` : ""}${a ? `<div class="small" style="color:var(--accent);margin-top:2px">${fmt(a.date, { day: "numeric", month: "short" })}</div>` : ""}<button class="small muted" style="margin-top:4px" data-act="qDel" data-id="${q.id}">${l.del}</button></div>`; }).join("")}</div>` : ""}
+    ${!S.questions.length ? `<div class="empty"><div class="big">❓</div>${l.qEmpty}</div>` : ""}`;
+}
+function weightHTML() {
+  const l = L();
+  const pts = [...S.weights.map(w => ({ t: w.date, kg: w.kg })), ...S.appts.filter(a => a.momKg).map(a => ({ t: a.date, kg: a.momKg }))].sort((a, b) => a.t - b.t);
+  const last = pts[pts.length - 1];
+  let mom = `<div class="card"><h2>${l.yourWeight}</h2>`;
+  if (last) {
+    const gain = S.settings.preWeight ? last.kg - S.settings.preWeight : null, ys = pts.map(p => p.kg);
+    mom += `<div class="row between"><span class="bignum">${esc(l.kg(num(last.kg, 1)))}</span>
+      ${gain != null ? `<span class="muted small">${esc(l.gain((gain >= 0 ? "+" : "") + num(gain, 1)))}</span>` : ""}</div>
+      ${pts.length > 1 ? lineChart([{ points: pts.map(p => [p.t, p.kg]), dots: true }], { xMin: pts[0].t, xMax: last.t, yMin: Math.floor(Math.min(...ys) - 1), yMax: Math.ceil(Math.max(...ys) + 1), xLabel: v => fmt(v, { day: "numeric", month: "short" }), yLabel: v => num(v) }) : ""}
+      <div class="divider"></div>${S.weights.slice(-5).reverse().map(w => `<div class="kv small"><span class="muted">${fmt(w.date, { day: "numeric", month: "short" })}</span><span>${esc(l.kg(num(w.kg, 1)))} <button class="muted" data-act="weightDel" data-t="${w.date}">✕</button></span></div>`).join("")}`;
+  } else mom += `<div class="muted small">${l.weightEmpty}</div>`;
+  mom += `</div>`;
+  const p = pregnancy();
+  const bpts = p ? S.appts.filter(a => a.babyG).map(a => [p.weekOn(a.date), a.babyG]).sort((a, b) => a[0] - b[0]) : [];
+  let baby = `<div class="card"><h2>${l.babyScan}</h2>`;
+  if (bpts.length) {
+    const lastB = bpts[bpts.length - 1];
+    const x0 = Math.max(4, Math.floor(bpts[0][0]) - 2), x1 = Math.min(40, Math.ceil(lastB[0]) + 4);
+    const ref = []; for (let w = x0; w <= x1; w += .5) ref.push([w, typicalWeight(w)]);
+    const yMax = Math.max(...ref.map(r => r[1]), ...bpts.map(b => b[1])) * 1.1;
+    baby += `<div class="bignum" style="font-size:24px">${esc(l.babyAt(N(lastB[1]), N(Math.floor(lastB[0]))))}</div>
+      ${lineChart([{ points: ref, width: 7, opacity: .22 }, { points: bpts, dots: true }], { xMin: x0, xMax: x1, yMin: 0, yMax, xLabel: v => l.weekShort(N(Math.round(v))), yLabel: v => N(Math.round(v)) })}
+      <div class="muted small">${l.refNote}</div>`;
+  } else baby += `<div class="muted small">${l.babyEmpty}</div>`;
+  return mom + baby + `</div>`;
+}
+
+// ---------------------------------------------------------------- meds
+function medsHTML() {
+  const l = L(), active = S.meds.filter(m => m.active);
+  const doses = active.flatMap(m => medSlots(m).map(s => ({ m, s }))).sort((a, b) => slotMinutes(a.m, a.s) - slotMinutes(b.m, b.s));
+  const today = S.doses[dayKey()] || {};
+  const thumb = m => `<div class="thumb">${m.photo ? `<img data-photo="${m.photo}" hidden alt="">` : "💊"}</div>`;
+  if (!S.meds.length) return `<h1>${l.medsTitle}</h1><div class="empty"><div class="big">💊</div>${l.medsEmpty}<br><br><button class="btn" data-act="medNew">${l.addMed}</button></div>`;
+  const doneN = doses.filter(d => today[`${d.m.id}-${d.s}`]).length;
+  return `<div class="row between"><h1>${l.medsTitle}</h1><button class="iconbtn" data-act="medNew" aria-label="+">+</button></div>
+    ${doses.length ? `<div class="sec-title">${l.todayDone(N(doneN), N(doses.length))}</div><div class="list">${doses.map(({ m, s }) => {
+      const on = !!today[`${m.id}-${s}`];
+      return `<div class="item">${thumb(m)}<div class="grow"><b class="${on ? "done" : ""}">${esc(m.name)}</b><div class="muted small">${slotName(s)} · ${timeLabel(slotMinutes(m, s))}</div></div>
+        <button class="check ${on ? "on" : ""}" data-act="dose" data-id="${m.id}" data-s="${s}">${on ? "✓" : ""}</button></div>`;
+    }).join("")}</div>` : ""}
+    <div class="sec-title">${l.myMeds}</div><div class="list">${S.meds.map(m => `<div class="item press" data-act="medEdit" data-id="${m.id}">${thumb(m)}<div class="grow"><b>${esc(m.name)}</b>
+      <div class="muted small">${m.times === 2 ? l.twiceDesc : l.onceDesc(m.onceSlot)}${m.active ? "" : l.paused}</div></div><span class="muted chev">›</span></div>`).join("")}</div>`;
+}
+function medForm(m) {
+  editingMed = m;
+  const l = L(), isNew = !S.meds.some(x => x.id === m.id);
+  openSheet(isNew ? l.newMed : m.name, `
+    <label class="field"><span>${l.medName}</span><input id="mName" value="${esc(m.name)}" placeholder="${l.medEx}"></label>
+    <div class="row" style="margin-bottom:10px">
+      <div class="thumb" style="width:64px;height:64px;flex-basis:64px" id="mThumb">${m.photo ? `<img data-photo="${m.photo}" hidden alt="">` : "💊"}</div>
+      <div class="grow stack"><label class="btn line block">${l.takePhoto}<input id="mCam" type="file" accept="image/*" capture="environment" hidden></label>
+      <label class="btn soft block">${l.pickPhoto}<input id="mLib" type="file" accept="image/*" hidden></label></div></div>
+    <div class="sec-title">${l.howMany}</div>
+    <div class="seg"><button class="${m.times === 1 ? "on" : ""}" data-act="mTimes" data-v="1">${l.once}</button><button class="${m.times === 2 ? "on" : ""}" data-act="mTimes" data-v="2">${l.twice}</button></div>
+    <div id="mSlots"></div>
+    ${isNew ? "" : `<label class="field row between"><span style="margin:0">${l.medActive}</span><input id="mActive" type="checkbox" ${m.active ? "checked" : ""} style="width:auto"></label>`}
+    <button class="btn block" data-act="medSave">${l.save}</button>
+    <button class="btn soft block" style="margin-top:10px" data-act="medICS">${l.medCal}</button>
+    <p class="muted small">${l.medCalNote}</p>
+    ${isNew ? "" : `<button class="btn danger block" data-act="medDel">${l.delMed}</button>`}`, card => {
+    const onFile = async e => { const f = e.target.files[0]; if (!f) return; const pid = uid(); await putPhoto(pid, await readImage(f)); m._newPhoto = pid; card.querySelector("#mThumb").innerHTML = `<img src="${photoCache[pid]}" alt="">`; };
+    card.querySelector("#mCam").onchange = onFile; card.querySelector("#mLib").onchange = onFile;
+    drawSlots();
+  });
+}
+function drawSlots() {
+  const l = L(), m = editingMed || {}, box = $("#mSlots"); if (!box) return;
+  const morning = `<label class="field"><span>${l.morningTime}</span><input id="mMorning" type="time" value="${minutesToHHMM(m.morning)}"></label>`;
+  const evening = `<label class="field"><span>${l.eveningTime}</span><input id="mEvening" type="time" value="${minutesToHHMM(m.evening)}"></label>`;
+  box.innerHTML = m.times === 2 ? morning + evening :
+    `<div class="seg"><button class="${!m.onceSlot ? "on" : ""}" data-act="mOnce" data-v="0">${l.morning}</button><button class="${m.onceSlot ? "on" : ""}" data-act="mOnce" data-v="1">${l.evening}</button></div>` + (m.onceSlot ? evening : morning);
+}
+function readMedForm() {
+  const m = editingMed; m.name = $("#mName").value.trim();
+  if ($("#mMorning")) m.morning = hhmmToMinutes($("#mMorning").value, m.morning ?? 540);
+  if ($("#mEvening")) m.evening = hhmmToMinutes($("#mEvening").value, m.evening ?? 1260);
+  if ($("#mActive")) m.active = $("#mActive").checked;
+}
+
+// ---------------------------------------------------------------- calendar reminders (.ics)
+function icsDate(d) { d = new Date(d); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`; }
+const icsEsc = s => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+function makeICS(events) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Nabda//AR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+  events.forEach(e => {
+    lines.push("BEGIN:VEVENT", `UID:${e.uid}@nabda`, `DTSTAMP:${stamp}`, `DTSTART:${icsDate(e.start)}`, `DURATION:${e.duration || "PT15M"}`, `SUMMARY:${icsEsc(e.title)}`);
+    if (e.notes) lines.push(`DESCRIPTION:${icsEsc(e.notes)}`);
+    if (e.place) lines.push(`LOCATION:${icsEsc(e.place)}`);
+    if (e.daily) lines.push("RRULE:FREQ=DAILY");
+    (e.alarms || ["PT0M"]).forEach(a => lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEsc(e.title)}`, `TRIGGER:${a}`, "END:VALARM"));
+    lines.push("END:VEVENT");
+  });
+  lines.push("END:VCALENDAR"); return lines.join("\r\n");
+}
+function openICS(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/calendar;charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = name + ".ics"; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 5000);
+}
+function medICS(m) {
+  const l = L();
+  openICS("nabda-" + m.name, makeICS(medSlots(m).map(s => {
+    const start = new Date(); start.setHours(Math.floor(slotMinutes(m, s) / 60), slotMinutes(m, s) % 60, 0, 0);
+    if (start < new Date()) start.setDate(start.getDate() + 1);
+    return { uid: `${m.id}-${s}`, start, daily: true, duration: "PT5M", title: l.medEvent(m.name, slotName(s)), notes: l.medEventNote };
+  })));
+}
+function apptICS(a) {
+  const l = L(), q = openQs().map(x => "• " + x.text).join("\n");
+  openICS("nabda-visit", makeICS([{ uid: a.id, start: a.date, duration: "PT1H", title: `🩺 ${a.title}${a.doctor ? " — " + a.doctor : ""}`, place: a.place,
+    notes: q ? l.apptQsHeader + "\n" + q : l.fromNabda, alarms: ["-P1D", "-PT2H"] }]));
+}
+
+// ---------------------------------------------------------------- settings + onboarding
+let pregMode = "w";
+function pregEditorHTML() {
+  const l = L(), p = pregnancy(), w = p ? p.weeks : 24, d = p ? p.days : 0;
+  const lmp = S.settings.lmp || lmpFromWeeks(w, d);
+  return `<div class="seg">${[["w", l.modeWeeks], ["lmp", l.modeLmp], ["due", l.modeDue]].map(([k, t]) => `<button class="${pregMode === k ? "on" : ""}" data-pmode="${k}">${t}</button>`).join("")}</div>
+    <div id="pW" ${pregMode === "w" ? "" : "hidden"}><div class="field stepper"><span style="margin:0">${l.weeksL}</span><div class="row"><button data-step="w" data-d="-1">−</button><b id="pWv">${N(w)}</b><button data-step="w" data-d="1">+</button></div></div>
+    <div class="field stepper"><span style="margin:0">${l.daysL}</span><div class="row"><button data-step="d" data-d="-1">−</button><b id="pDv">${N(d)}</b><button data-step="d" data-d="1">+</button></div></div>
+    <p class="muted small" style="margin:0 4px 10px">${l.autoCount}</p></div>
+    <label class="field" id="pL" ${pregMode === "lmp" ? "" : "hidden"}><span>${l.lmpL}</span><input type="date" id="pLmp" max="${dayKey()}" value="${lmp}"></label>
+    <label class="field" id="pD" ${pregMode === "due" ? "" : "hidden"}><span>${l.dueL}</span><input type="date" id="pDue" value="${dayKey(addDays(parseDay(lmp), 280))}"></label>`;
+}
+function bindPregEditor(root) {
+  if (!root.querySelector("#pW")) return;
+  let w = pregnancy()?.weeks ?? 24, d = pregnancy()?.days ?? 0;
+  if (!S.settings.lmp) { S.settings.lmp = lmpFromWeeks(w, d); save(); }
+  const sync = () => {
+    const p = pregnancy(); w = p.weeks; d = p.days;
+    root.querySelector("#pWv").textContent = N(w); root.querySelector("#pDv").textContent = N(d);
+    root.querySelector("#pLmp").value = S.settings.lmp; root.querySelector("#pDue").value = dayKey(p.due);
+    refreshPregSummary();
+  };
+  root.querySelectorAll("[data-pmode]").forEach(b => b.onclick = () => {
+    pregMode = b.dataset.pmode;
+    root.querySelectorAll("[data-pmode]").forEach(x => x.classList.toggle("on", x === b));
+    root.querySelector("#pW").hidden = pregMode !== "w"; root.querySelector("#pL").hidden = pregMode !== "lmp"; root.querySelector("#pD").hidden = pregMode !== "due";
+  });
+  root.querySelectorAll("[data-step]").forEach(b => b.onclick = () => {
+    if (b.dataset.step === "w") w = Math.min(42, Math.max(0, w + +b.dataset.d)); else d = Math.min(6, Math.max(0, d + +b.dataset.d));
+    S.settings.lmp = lmpFromWeeks(w, d); save(); sync();
+  });
+  root.querySelector("#pLmp").onchange = e => { if (e.target.value) { S.settings.lmp = e.target.value; save(); sync(); } };
+  root.querySelector("#pDue").onchange = e => { if (e.target.value) { S.settings.lmp = lmpFromDue(e.target.value); save(); sync(); } };
+}
+function refreshPregSummary() {
+  const el = $("#pSum"), p = pregnancy(), l = L(); if (!el || !p) return;
+  el.innerHTML = `<div class="kv"><span class="muted">${l.now}</span><b>${esc(l.weekDays(N(p.weeks), N(p.days)))}</b></div><div class="kv"><span class="muted">${l.due}</span><b>${longDate(p.due)}</b></div>`;
+}
+const genderSeg = () => `<div class="seg">${Object.entries(L().genders).map(([k, t]) => `<button class="${S.settings.gender === k ? "on" : ""}" data-act="gender" data-k="${k}">${t}</button>`).join("")}</div>`;
+const langSeg = () => `<div class="seg"><button class="${S.settings.lang === "ar" ? "on" : ""}" data-act="lang" data-k="ar">العربية</button><button class="${S.settings.lang === "en" ? "on" : ""}" data-act="lang" data-k="en">English</button></div>`;
+
+function settingsHTML() {
+  const l = L();
+  return `<h1>${l.settingsTitle}</h1>
+  <div class="sec-title">${l.language}</div>${langSeg()}
+  <div class="sec-title">${l.names}</div>
+  <label class="field"><span>${l.yourName}</span><input data-set="momName" value="${esc(S.settings.momName)}" placeholder="${l.yourNamePh}"></label>
+  <label class="field"><span>${l.babyNameL}</span><input data-set="babyName" value="${esc(S.settings.babyName)}"></label>
+  <div class="sec-title">${l.babyGender}</div>${genderSeg()}
+  <div class="sec-title">${l.pregnancy}</div>${pregEditorHTML()}<div class="card" id="pSum"></div>
+  <div class="sec-title">${l.weightSec}</div>
+  <label class="field"><span>${l.preWeight}</span><input data-set="preWeight" inputmode="decimal" value="${S.settings.preWeight ?? ""}"></label>
+  <div class="sec-title">${l.homeScreen}</div>
+  <div class="card install"><b>${isStandalone() ? l.installed : l.installTitle}</b><div class="muted small" style="margin-top:6px">${l.installBody}</div></div>
+  <div class="sec-title">${l.backup}</div>
+  <div class="card"><div class="muted small">${l.backupNote}</div>
+    <div class="two"><button class="btn soft" data-act="backup">${l.saveBackup}</button><label class="btn line">${l.restore}<input id="restoreIn" type="file" accept="application/json,.json" hidden></label></div></div>
+  <div class="center muted small" style="margin:24px 0 8px">${l.about}</div>`;
+}
+function onboardingHTML() {
+  const l = L();
+  return `<div class="onboard">${langSeg()}
+  <div class="center" style="padding-top:6px"><img src="${babySrc()}" class="baby" width="160" height="160" alt=""><h1 style="margin:4px 0">${l.welcome}</h1><p class="muted">${l.twoSteps}</p></div>
+  <label class="field"><span>${l.yourName}</span><input data-set="momName" value="${esc(S.settings.momName)}" placeholder="${l.yourNamePh}"></label>
+  <div class="sec-title">${l.babyGender}</div>${genderSeg()}
+  <div class="sec-title">${l.whereAreYou}</div>${pregEditorHTML()}
+  <button class="btn block" style="margin-top:10px" data-act="startApp">${l.start}</button></div>`;
+}
+
+// ---------------------------------------------------------------- events
+const actions = {
+  kick, session: openSession, history: openHistory, sessStart, sessTap, closeSheet,
+  week: el => { selWeek = +el.dataset.w; render(); },
+  followTab: el => { followTab = el.dataset.k; render(); },
+  editPreg: () => { tab = "settings"; pregMode = "due"; render(true); setTimeout(() => $("#pD")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80); },
+  gender: el => { S.settings.gender = el.dataset.k; save(); render(); },
+  lang: el => { S.settings.lang = el.dataset.k; save(); render(true); },
+  startApp: () => { if (!S.settings.lmp) S.settings.lmp = lmpFromWeeks(24, 0); S.settings.onboarded = true; save(); tab = "home"; render(true); },
+  apptNew: () => { const d = addDays(new Date(), 7); d.setHours(18, 0, 0, 0); apptForm({ id: uid(), date: d.getTime(), title: L().visitTypes[0], doctor: "", place: "", notes: "", momKg: null, babyG: null, photo: null }); },
+  apptEdit: el => { const a = S.appts.find(x => x.id === el.dataset.id); if (a) apptForm({ ...a }); },
+  apptSave: () => {
+    const a = editingAppt; if (!a) return;
+    a.title = $("#aTitle").value; a.date = new Date($("#aDate").value).getTime() || a.date;
+    a.doctor = $("#aDoc").value.trim(); a.place = $("#aPlace").value.trim(); a.notes = $("#aNotes").value.trim();
+    a.momKg = parseNum($("#aMom").value); a.babyG = parseNum($("#aBaby").value);
+    if (a._newPhoto) { if (a.photo) delPhoto(a.photo); a.photo = a._newPhoto; delete a._newPhoto; }
+    const i = S.appts.findIndex(x => x.id === a.id); if (i >= 0) S.appts[i] = a; else S.appts.push(a);
+    save(); closeSheet(); toast(L().saved);
+  },
+  apptDel: el => { if (!confirm(L().confirmDelAppt)) return; const a = S.appts.find(x => x.id === el.dataset.id); if (a?.photo) delPhoto(a.photo); S.appts = S.appts.filter(x => x.id !== el.dataset.id); save(); closeSheet(); },
+  apptICS: () => { const a = editingAppt; a.title = $("#aTitle").value; a.date = new Date($("#aDate").value).getTime() || a.date; a.doctor = $("#aDoc").value.trim(); a.place = $("#aPlace").value.trim(); apptICS(a); },
+  apptAddQ: el => { const t = $("#aNewQ").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: null }); save(); $("#aNewQ").value = ""; $("#aQs").innerHTML = S.questions.filter(x => !x.asked || x.apptId === el.dataset.id).map(x => qRow(x, el.dataset.id)).join(""); },
+  qToggle: el => {
+    const q = S.questions.find(x => x.id === el.dataset.id); if (!q) return;
+    q.asked = !q.asked; q.apptId = q.asked ? (el.dataset.appt || null) : null; save(); haptic();
+    if (sheetOpen()) { const id = el.dataset.appt; $("#aQs").innerHTML = S.questions.filter(x => !x.asked || x.apptId === id).map(x => qRow(x, id)).join(""); } else render();
+  },
+  qAdd: () => { const t = $("#qNew").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: null }); save(); render(); toast(L().qSaved); },
+  qDel: el => { S.questions = S.questions.filter(x => x.id !== el.dataset.id); save(); render(); },
+  weightNew: () => openSheet(L().newWeight, `<label class="field"><span>${L().todayWeight}</span><input id="wKg" inputmode="decimal"></label><button class="btn block" data-act="weightSave">${L().save}</button>`),
+  weightSave: () => { const kg = parseNum($("#wKg").value); if (kg) { S.weights.push({ date: Date.now(), kg }); S.weights.sort((a, b) => a.date - b.date); save(); } closeSheet(); },
+  weightDel: el => { S.weights = S.weights.filter(w => w.date !== +el.dataset.t); save(); render(); },
+  medNew: () => medForm({ id: uid(), name: "", photo: null, times: 1, onceSlot: 0, morning: 9 * 60, evening: 21 * 60, active: true }),
+  medEdit: el => { const m = S.meds.find(x => x.id === el.dataset.id); if (m) medForm({ ...m }); },
+  mTimes: el => { readMedForm(); editingMed.times = +el.dataset.v; el.parentElement.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === el)); drawSlots(); },
+  mOnce: el => { readMedForm(); editingMed.onceSlot = +el.dataset.v; drawSlots(); },
+  medSave: () => {
+    readMedForm(); const m = editingMed; if (!m.name) { alert(L().nameNeeded); return; }
+    if (m._newPhoto) { if (m.photo) delPhoto(m.photo); m.photo = m._newPhoto; delete m._newPhoto; }
+    const i = S.meds.findIndex(x => x.id === m.id); if (i >= 0) S.meds[i] = m; else S.meds.push(m);
+    save(); closeSheet(); toast(L().medSaved);
+  },
+  medICS: () => { readMedForm(); if (!editingMed.name) { alert(L().nameNeeded); return; } medICS(editingMed); },
+  medDel: () => { if (!confirm(L().confirmDelMed)) return; const m = editingMed; if (m.photo) delPhoto(m.photo); S.meds = S.meds.filter(x => x.id !== m.id); save(); closeSheet(); },
+  dose: el => { const k = dayKey(), key = `${el.dataset.id}-${el.dataset.s}`; S.doses[k] ||= {}; if (S.doses[k][key]) delete S.doses[k][key]; else { S.doses[k][key] = Date.now(); haptic(); } save(); render(); },
+  backup: async () => {
+    const photos = {}; for (const id of [...S.meds.map(m => m.photo), ...S.appts.map(a => a.photo)].filter(Boolean)) photos[id] = await getPhoto(id);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: "nabda", v: 1, state: S, photos })], { type: "application/json" }));
+    a.download = `nabda-backup-${dayKey()}.json`; a.click();
+  }
+};
+
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  const go = e.target.closest("[data-tab-go]");
+  if (go && !el) { tab = go.dataset.tabGo; selWeek = null; render(true); window.scrollTo(0, 0); return; }
+  const t = e.target.closest("#tabs button");
+  if (t) { if (t.dataset.tab !== tab) { tab = t.dataset.tab; selWeek = null; render(true); window.scrollTo({ top: 0 }); haptic(); } return; }
+  if (!el) return;
+  const fn = actions[el.dataset.act]; if (fn) { e.preventDefault(); fn(el); }
+});
+document.addEventListener("change", async e => {
+  const el = e.target;
+  if (el.dataset.set) { S.settings[el.dataset.set] = el.dataset.set === "preWeight" ? parseNum(el.value) : el.value.trim(); save(); }
+  else if (el.dataset.answer) { const q = S.questions.find(x => x.id === el.dataset.answer); if (q) { q.answer = el.value.trim(); save(); } }
+  else if (el.id === "restoreIn" && el.files[0]) {
+    try {
+      const data = JSON.parse(await el.files[0].text()); if (data.app !== "nabda") throw 0;
+      if (!confirm(L().restoreConfirm)) return;
+      S = Object.assign(blank(), data.state); S.settings = Object.assign(blank().settings, S.settings); save();
+      for (const [id, url] of Object.entries(data.photos || {})) if (url) await putPhoto(id, url);
+      render(); toast(L().restored);
+    } catch { alert(L().notBackup); }
+  }
+});
+document.addEventListener("input", e => { const k = e.target.dataset.set; if (k === "babyName" || k === "momName") { S.settings[k] = e.target.value; save(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetOpen()) render(); });
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
+render(true);
