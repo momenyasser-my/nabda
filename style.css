@@ -239,3 +239,11 @@ path.draw { stroke-dasharray: 1; animation: draw 1s var(--ease) both; }
 .onboard .baby { margin: 6px auto 0; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* delivery date row */
+.due-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 12px; border-radius: 16px;
+           background: var(--accent-soft); cursor: pointer; transition: transform .18s var(--ease); }
+.due-row:active { transform: scale(.98); }
+.due-ic { font-size: 26px; }
+.due-row b { font-size: 17px; }
+.due-btn { background: #fff; color: var(--accent); font-weight: 800; font-size: 13px; padding: 7px 12px; border-radius: 999px; white-space: nowrap; }

@@ -93,9 +93,9 @@ const sizeFor = w => SIZES[Math.min(40, Math.max(4, w)) - 4];
 const fruitName = s => L().fruits[s.i];
 const typicalWeight = w => { if (w < 4) return null; const lo = sizeFor(Math.floor(w)), hi = sizeFor(Math.ceil(w)); return lo.g + (hi.g - lo.g) * (w - Math.floor(w)); };
 const kicksOn = d => { const k = dayKey(d); return S.kicks.filter(t => dayKey(t) === k); };
-const medSlots = m => (m.times === 2 ? [0, 1] : [m.onceSlot || 0]);
-const slotMinutes = (m, s) => (s === 0 ? m.morning : m.evening);
-const slotName = s => (s === 0 ? L().morning : L().evening);
+const medSlots = m => (m.times === 3 ? [0, 2, 1] : m.times === 2 ? [0, 1] : [m.onceSlot || 0]);   // 0 morning, 2 afternoon, 1 evening
+const slotMinutes = (m, s) => (s === 0 ? m.morning : s === 2 ? (m.noon ?? 840) : m.evening);
+const slotName = s => (s === 0 ? L().morning : s === 2 ? L().noon : L().evening);
 
 // ---------------------------------------------------------------- UI plumbing
 let tab = "home", followTab = "appts", selWeek = null, editingAppt = null, editingMed = null;
@@ -190,7 +190,7 @@ function homeHTML() {
   ${p ? `<div class="card preg-card press" data-tab-go="preg">
       <div class="row between"><b class="big">${esc(l.weeksDaysPregnant(N(p.weeks), N(p.days)))}</b><span class="chev">›</span></div>
       <div class="muted">${esc(p.trimester)}</div>
-      <div class="row between" style="margin-top:8px"><span>${esc(l.dueOn(longDate(p.due)))}</span><span class="link" data-act="editPreg">${l.edit}</span></div>
+      <div class="due-row" data-act="editPreg"><span class="due-ic">🍼</span><div class="grow"><div class="muted small">${l.due}</div><b>${longDate(p.due)}</b></div><span class="due-btn">${l.edit}</span></div>
       <div class="progress" style="margin-top:10px"><div style="width:${(p.progress * 100).toFixed(1)}%"></div></div>
       <div class="muted small" style="margin-top:6px">${esc(l.daysToGo(N(p.daysLeft)))}</div>
     </div>` : `<div class="card press" data-act="editPreg"><b>${esc(l.setPregnancy)}</b><div class="link" style="margin-top:6px">${l.setNow} ›</div></div>`}
@@ -275,7 +275,7 @@ function pregHTML() {
     <circle class="ring-fill" cx="115" cy="115" r="100" fill="none" stroke="var(--accent)" stroke-width="18" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p.progress)}" style="--c:${C}"/></svg>
     <div class="in"><span class="muted small">${l.youAreIn}</span><span class="wk">${esc(l.weekBig(N(p.weeks)))}</span><b>${esc(l.andDays(N(p.days)))}</b><span class="muted small">${N(Math.round(p.progress * 100))}%</span></div></div>
   <div class="card">
-    <div class="kv"><span class="muted">${l.due}</span><b>${longDate(p.due)}</b></div><div class="divider"></div>
+    <div class="due-row" data-act="editPreg" style="margin:0"><span class="due-ic">🍼</span><div class="grow"><div class="muted small">${l.due}</div><b>${longDate(p.due)}</b></div><span class="due-btn">${l.changeDue}</span></div><div class="divider"></div>
     <div class="kv"><span class="muted">${l.left}</span><b>${esc(l.daysN(N(p.daysLeft)))}</b></div><div class="divider"></div>
     <div class="kv"><span class="muted">${l.stage}</span><b>${esc(p.trimester)}</b></div>
   </div>
@@ -398,7 +398,7 @@ function medsHTML() {
         <button class="check ${on ? "on" : ""}" data-act="dose" data-id="${m.id}" data-s="${s}">${on ? "✓" : ""}</button></div>`;
     }).join("")}</div>` : ""}
     <div class="sec-title">${l.myMeds}</div><div class="list">${S.meds.map(m => `<div class="item press" data-act="medEdit" data-id="${m.id}">${thumb(m)}<div class="grow"><b>${esc(m.name)}</b>
-      <div class="muted small">${m.times === 2 ? l.twiceDesc : l.onceDesc(m.onceSlot)}${m.active ? "" : l.paused}</div></div><span class="muted chev">›</span></div>`).join("")}</div>`;
+      <div class="muted small">${m.times === 3 ? l.thriceDesc : m.times === 2 ? l.twiceDesc : l.onceDesc(m.onceSlot)}${m.active ? "" : l.paused}</div></div><span class="muted chev">›</span></div>`).join("")}</div>`;
 }
 function medForm(m) {
   editingMed = m;
@@ -410,7 +410,7 @@ function medForm(m) {
       <div class="grow stack"><label class="btn line block">${l.takePhoto}<input id="mCam" type="file" accept="image/*" capture="environment" hidden></label>
       <label class="btn soft block">${l.pickPhoto}<input id="mLib" type="file" accept="image/*" hidden></label></div></div>
     <div class="sec-title">${l.howMany}</div>
-    <div class="seg"><button class="${m.times === 1 ? "on" : ""}" data-act="mTimes" data-v="1">${l.once}</button><button class="${m.times === 2 ? "on" : ""}" data-act="mTimes" data-v="2">${l.twice}</button></div>
+    <div class="seg"><button class="${m.times === 1 ? "on" : ""}" data-act="mTimes" data-v="1">${l.once}</button><button class="${m.times === 2 ? "on" : ""}" data-act="mTimes" data-v="2">${l.twice}</button><button class="${m.times === 3 ? "on" : ""}" data-act="mTimes" data-v="3">${l.thrice}</button></div>
     <div id="mSlots"></div>
     ${isNew ? "" : `<label class="field row between"><span style="margin:0">${l.medActive}</span><input id="mActive" type="checkbox" ${m.active ? "checked" : ""} style="width:auto"></label>`}
     <button class="btn block" data-act="medSave">${l.save}</button>
@@ -426,13 +426,15 @@ function drawSlots() {
   const l = L(), m = editingMed || {}, box = $("#mSlots"); if (!box) return;
   const morning = `<label class="field"><span>${l.morningTime}</span><input id="mMorning" type="time" value="${minutesToHHMM(m.morning)}"></label>`;
   const evening = `<label class="field"><span>${l.eveningTime}</span><input id="mEvening" type="time" value="${minutesToHHMM(m.evening)}"></label>`;
-  box.innerHTML = m.times === 2 ? morning + evening :
+  const noon = `<label class="field"><span>${l.noonTime}</span><input id="mNoon" type="time" value="${minutesToHHMM(m.noon ?? 840)}"></label>`;
+  box.innerHTML = m.times === 3 ? morning + noon + evening : m.times === 2 ? morning + evening :
     `<div class="seg"><button class="${!m.onceSlot ? "on" : ""}" data-act="mOnce" data-v="0">${l.morning}</button><button class="${m.onceSlot ? "on" : ""}" data-act="mOnce" data-v="1">${l.evening}</button></div>` + (m.onceSlot ? evening : morning);
 }
 function readMedForm() {
   const m = editingMed; m.name = $("#mName").value.trim();
   if ($("#mMorning")) m.morning = hhmmToMinutes($("#mMorning").value, m.morning ?? 540);
   if ($("#mEvening")) m.evening = hhmmToMinutes($("#mEvening").value, m.evening ?? 1260);
+  if ($("#mNoon")) m.noon = hhmmToMinutes($("#mNoon").value, m.noon ?? 840);
   if ($("#mActive")) m.active = $("#mActive").checked;
 }
 
@@ -573,7 +575,7 @@ const actions = {
   weightNew: () => openSheet(L().newWeight, `<label class="field"><span>${L().todayWeight}</span><input id="wKg" inputmode="decimal"></label><button class="btn block" data-act="weightSave">${L().save}</button>`),
   weightSave: () => { const kg = parseNum($("#wKg").value); if (kg) { S.weights.push({ date: Date.now(), kg }); S.weights.sort((a, b) => a.date - b.date); save(); } closeSheet(); },
   weightDel: el => { S.weights = S.weights.filter(w => w.date !== +el.dataset.t); save(); render(); },
-  medNew: () => medForm({ id: uid(), name: "", photo: null, times: 1, onceSlot: 0, morning: 9 * 60, evening: 21 * 60, active: true }),
+  medNew: () => medForm({ id: uid(), name: "", photo: null, times: 1, onceSlot: 0, morning: 9 * 60, noon: 14 * 60, evening: 21 * 60, active: true }),
   medEdit: el => { const m = S.meds.find(x => x.id === el.dataset.id); if (m) medForm({ ...m }); },
   mTimes: el => { readMedForm(); editingMed.times = +el.dataset.v; el.parentElement.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === el)); drawSlots(); },
   mOnce: el => { readMedForm(); editingMed.onceSlot = +el.dataset.v; drawSlots(); },
