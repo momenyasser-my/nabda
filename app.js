@@ -186,6 +186,7 @@ function homeHTML() {
     <div class="hint">${esc(l.tapHint(babyName()))}</div>
     <div class="count"><span class="num" id="kickNum">${N(today.length)}</span><span class="lbl">${esc(l.kicksToday)}</span></div>
     <div class="muted small center" id="lastKick">${last ? esc(l.lastKick(timeOf(last))) : "&nbsp;"}</div>
+    <div class="count-actions"><button data-act="kickMinus">${l.minusOne}</button><button data-act="kickReset">${l.resetToday}</button></div>
   </div>
   ${p ? `<div class="card preg-card press" data-tab-go="preg">
       <div class="row between"><b class="big">${esc(l.weeksDaysPregnant(N(p.weeks), N(p.days)))}</b><span class="chev">›</span></div>
@@ -262,7 +263,8 @@ function openHistory() {
     <details class="item" style="display:block"><summary class="row between" style="list-style:none">
       <span>${k === dayKey() ? l.today : fmt(parseDay(k), { weekday: "long", day: "numeric", month: "long" })}</span>
       <b style="color:var(--accent)">${esc(l.kicksN(N(byDay[k].length)))}</b></summary>
-      <div class="muted small" style="margin-top:8px;line-height:1.9">${byDay[k].sort((a, b) => a - b).map(timeOf).join(" · ")}</div></details>`).join("")}</div>`
+      <div class="kick-times">${byDay[k].sort((a, b) => a - b).map(t => `<span class="kt">${timeOf(t)}<button data-act="kickDel" data-t="${t}" aria-label="✕">✕</button></span>`).join("")}</div></details>`).join("")}</div>
+      <p class="muted small" style="margin:10px 4px 0">${l.tapToRemove}<br>${l.autoNote}</p>`
     : `<div class="empty"><div class="big">♡</div>${l.noKicks}</div>`);
 }
 
@@ -545,6 +547,24 @@ function onboardingHTML() {
 // ---------------------------------------------------------------- events
 const actions = {
   kick, session: openSession, history: openHistory, sessStart, sessTap, closeSheet,
+  kickMinus: () => {
+    const k = dayKey(); let i = -1;
+    for (let j = S.kicks.length - 1; j >= 0; j--) if (dayKey(S.kicks[j]) === k) { i = j; break; }
+    if (i < 0) return;
+    S.kicks.splice(i, 1); save(); haptic(); refreshCounts(); toast(L().removedOne);
+  },
+  kickReset: () => {
+    if (!kicksOn(new Date()).length || !confirm(L().confirmReset)) return;
+    const k = dayKey(); S.kicks = S.kicks.filter(t => dayKey(t) !== k); save(); refreshCounts(); toast(L().resetDone);
+  },
+  kickDel: el => {
+    const t = +el.dataset.t, i = S.kicks.indexOf(t); if (i < 0) return;
+    S.kicks.splice(i, 1); save(); haptic();
+    const det = el.closest("details"); const open = det && det.open;
+    el.closest(".kt").remove();
+    if (det) { const n = det.querySelectorAll(".kt").length; det.querySelector("summary b").textContent = L().kicksN(N(n)); if (!n) det.remove(); else det.open = open; }
+    toast(L().removedOne);
+  },
   week: el => { selWeek = +el.dataset.w; render(); },
   followTab: el => { followTab = el.dataset.k; render(); },
   editPreg: () => { tab = "settings"; pregMode = "due"; render(true); setTimeout(() => $("#pD")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80); },

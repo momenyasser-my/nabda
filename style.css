@@ -247,3 +247,13 @@ path.draw { stroke-dasharray: 1; animation: draw 1s var(--ease) both; }
 .due-ic { font-size: 26px; }
 .due-row b { font-size: 17px; }
 .due-btn { background: #fff; color: var(--accent); font-weight: 800; font-size: 13px; padding: 7px 12px; border-radius: 999px; white-space: nowrap; }
+
+/* kick counter tools */
+.count-actions { display: flex; justify-content: center; gap: 8px; margin-top: 10px; }
+.count-actions button { background: rgba(255,255,255,.8); color: var(--accent); font-weight: 700; font-size: 13px; padding: 7px 14px; border-radius: 999px;
+                        transition: transform .18s var(--ease); }
+.count-actions button:active { transform: scale(.94); }
+.kick-times { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.kt { display: inline-flex; align-items: center; gap: 6px; background: var(--accent-soft); color: var(--ink); border-radius: 999px; padding: 4px 6px 4px 10px; font-size: 13px; }
+[dir="rtl"] .kt { padding: 4px 10px 4px 6px; }
+.kt button { width: 20px; height: 20px; border-radius: 50%; background: #fff; color: var(--accent); font-size: 11px; font-weight: 900; line-height: 20px; }
