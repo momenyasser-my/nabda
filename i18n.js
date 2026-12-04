@@ -113,7 +113,7 @@ const I18N = {
     pKicks: "حركات البيبي النهارده", pMedsToday: "أدوية النهارده", pTaken: "✓ خدته", pPending: "لسه", pLate: "متأخر",
     pNextAppt: "الميعاد الجاي", pNoAppt: "مفيش مواعيد جاية", pQuestions: "أسئلة للدكتور", pWeights: "الأوزان", pMom: "الأم", pBaby: "البيبي",
     pCt: "⏱ بتعد الطلق دلوقتي", pCtLastHour: n => `${n} طلقات في آخر ساعة`,
-    pRemind: "فكّرها", pRemindTitle: "ابعتلها تذكير", pSent: "اتبعت ✓", pNudges: { med: "💊 الدوا", kicks: "👶 الحركات", water: "💧 مية", love: "❤️ بحبك" },
+    pRemind: "فكّرها", pRemindTitle: "ابعتلها تذكير", pSent: "اتبعت ✓", pNudges: { med: "💊 الدوا", kicks: "👶 الحركات", water: "💧 مية", love: "❤️ بحبك", loveAll: "❤️ بحبكم" },
     pNotifBody: "يجيلك تنبيه بصوت لو نسيت الدوا، قبل ميعاد الدكتور، ولو الطلق بقى منتظم، وملخص كل يوم الساعة ٩.",
     pUnlink: "إلغاء الربط", pUnlinkQ: "هتلغي الربط من التليفون ده؟",
     // onboarding
@@ -225,7 +225,7 @@ const I18N = {
     pKicks: "Baby kicks today", pMedsToday: "Today's medicines", pTaken: "✓ Taken", pPending: "Not yet", pLate: "Late",
     pNextAppt: "Next visit", pNoAppt: "No upcoming visits", pQuestions: "Questions for the doctor", pWeights: "Weights", pMom: "Mom", pBaby: "Baby",
     pCt: "⏱ She's timing contractions", pCtLastHour: n => `${n} contractions in the last hour`,
-    pRemind: "Remind her", pRemindTitle: "Send her a reminder", pSent: "Sent ✓", pNudges: { med: "💊 Medicine", kicks: "👶 Kicks", water: "💧 Water", love: "❤️ Love you" },
+    pRemind: "Remind her", pRemindTitle: "Send her a reminder", pSent: "Sent ✓", pNudges: { med: "💊 Medicine", kicks: "👶 Kicks", water: "💧 Water", love: "❤️ Love you", loveAll: "❤️ Love you both" },
     pNotifBody: "Get a sound alert if she misses a medicine, before doctor's visits, if contractions become regular, and a daily summary at 9 pm.",
     pUnlink: "Unlink", pUnlinkQ: "Unlink this phone?",
     welcome: "Welcome to Nabda", twoSteps: "Two quick steps and we're ready", whereAreYou: "How far along are you?", start: "Let's start",
