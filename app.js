@@ -574,7 +574,7 @@ let ctTimer = null;
 function ctStats() {
   const list = S.contractions, hourAgo = Date.now() - 3600e3;
   const recent = list.filter(c => c.s >= hourAgo);
-  const gaps = recent.map(c => list.indexOf(c)).filter(i => i > 0).map(i => list[i].s - list[i - 1].s);
+  const gaps = recent.map(c => list.indexOf(c)).filter(i => i > 0).map(i => list[i].s - list[i - 1].s).filter(g => g <= 60 * 60e3);
   const avgDur = recent.length ? recent.reduce((t, c) => t + (c.e - c.s), 0) / recent.length : 0;
   const avgGap = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : 0;
   // 5-1-1: about an hour of contractions, ≤5 min apart, ≥1 min long
@@ -584,15 +584,16 @@ function ctStats() {
 }
 function ctHTML() {
   const l = L(), active = S.ctActive, st = ctStats();
-  const rows = [...S.contractions].reverse().slice(0, 20).map((c, i, arr) => {
+  const rows = [...S.contractions].reverse().slice(0, 30).map((c, i) => {
     const prev = S.contractions[S.contractions.length - 2 - i];
+    const gap = prev && c.s - prev.s <= 60 * 60e3 ? fmtDur(c.s - prev.s) : "—";   // more than an hour apart = a new episode
     return `<div class="item"><span class="grow">${timeOf(c.s)}</span><span class="ct-cell"><span class="muted small">${l.ctDuration}</span><b>${fmtDur(c.e - c.s)}</b></span>
-      <span class="ct-cell"><span class="muted small">${l.ctInterval}</span><b>${prev ? fmtDur(c.s - prev.s) : "—"}</b></span></div>`;
+      <span class="ct-cell"><span class="muted small">${l.ctInterval}</span><b>${gap}</b></span><button class="xbtn" data-act="ctDel" data-s="${c.s}" aria-label="${l.del}">✕</button></div>`;
   }).join("");
   return `${st.regular ? `<div class="alert">⚠️ ${l.ct511}</div>` : ""}
     <div class="ct-big ${active ? "on" : ""}" data-act="ctToggle"><div class="ct-time" id="ctTime">${active ? fmtDur(Date.now() - active) : "0:00"}</div>
       <div class="ct-lbl">${active ? l.ctStop : l.ctStart}</div></div>
-    ${active ? `<div class="center muted small" style="margin-top:6px">${l.ctRunning}</div>` : `<p class="muted small center">${l.ctIntro}</p>`}
+    ${active ? `<div class="center muted small" style="margin-top:6px">${l.ctRunning}</div><div class="alert soft" id="ctLong" ${Date.now() - active > 180e3 ? "" : "hidden"} style="margin-top:8px">${l.ctLong}</div>` : `<p class="muted small center">${l.ctIntro}</p>`}
     ${st.recent.length ? `<div class="card" style="margin-top:12px"><div class="kv"><span class="muted">${l.ctAvg}</span><b>${esc(l.ctLasts(fmtDur(st.avgDur)))}${st.avgGap ? " · " + esc(l.ctEvery(fmtDur(st.avgGap))) : ""}</b></div></div>` : ""}
     ${rows ? `<div class="list" style="margin-top:12px">${rows}</div><button class="btn soft block" style="margin-top:10px" data-act="ctClear">${l.ctClear}</button>` : `<div class="empty" style="padding:20px">${l.ctEmpty}</div>`}
     <p class="muted small">${l.ctNote}</p>`;
@@ -601,7 +602,11 @@ function openCT() { openSheet(L().ctTitle, `<div id="ctBox">${ctHTML()}</div>`);
 function ctTick() {
   clearInterval(ctTimer);
   if (!S.ctActive) return;
-  ctTimer = setInterval(() => { const t = $("#ctTime"); if (!t || !S.ctActive) return clearInterval(ctTimer); t.textContent = fmtDur(Date.now() - S.ctActive); }, 250);
+  ctTimer = setInterval(() => {
+    const t = $("#ctTime"); if (!t || !S.ctActive) return clearInterval(ctTimer);
+    t.textContent = fmtDur(Date.now() - S.ctActive);
+    const lg = $("#ctLong"); if (lg) lg.hidden = Date.now() - S.ctActive <= 180e3;
+  }, 250);
 }
 
 // ---------------------------------------------------------------- hospital bag (شنطة الولادة)
@@ -698,10 +703,17 @@ function onboardingHTML() {
 const actions = {
   ct: openCT, bag: openBag,
   ctToggle: () => {
-    if (S.ctActive) { S.contractions.push({ s: S.ctActive, e: Date.now() }); S.ctActive = null; }
-    else S.ctActive = Date.now();
-    save(); haptic(); $("#ctBox").innerHTML = ctHTML(); ctTick();
+    const redraw = () => { const b = $("#ctBox"); if (b) b.innerHTML = ctHTML(); ctTick(); };
+    if (S.ctActive) {
+      const c = { s: S.ctActive, e: Date.now() }; S.contractions.push(c); S.ctActive = null;
+      toast(L().ctSaved(fmtDur(c.e - c.s)), L().undo, () => { S.contractions = S.contractions.filter(x => x !== c); S.ctActive = c.s; save(); redraw(); });
+    } else {
+      S.ctActive = Date.now();
+      toast(L().ctRunning, L().undo, () => { S.ctActive = null; save(); redraw(); });
+    }
+    save(); haptic(); redraw();
   },
+  ctDel: async el => { if (!await askConfirm(L().ctDel, L().del)) return; S.contractions = S.contractions.filter(c => c.s !== +el.dataset.s); save(); $("#ctBox").innerHTML = ctHTML(); },
   ctClear: async () => { if (!await askConfirm(L().ctConfirmClear, L().del)) return; S.contractions = []; S.ctActive = null; save(); $("#ctBox").innerHTML = ctHTML(); },
   bagToggle: el => { const i = bagItems().find(x => x.id === el.dataset.id); if (i) { i.done = !i.done; save(); haptic(); bagRefresh(); } },
   bagDel: async el => { const i = bagItems().find(x => x.id === el.dataset.id); if (!i || !await askConfirm(`${L().del}: ${bagLabel(i)}؟`, L().del)) return; S.bag = bagItems().filter(x => x.id !== el.dataset.id); save(); bagRefresh(); },

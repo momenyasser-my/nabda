@@ -71,7 +71,7 @@ const I18N = {
     delMed: "مسح الدوا", nameNeeded: "اكتبي اسم الدوا", medSaved: "اتحفظ ✓ متنسيش تضيفي التذكير للتقويم", confirmDelMed: "أمسح الدوا ده؟",
     medEvent: (n, s) => `💊 ${n} (${s})`, medEventNote: "ميعاد الدوا — من نبضة", apptQsHeader: "أسئلتي للدكتورة:", fromNabda: "من نبضة",
     // contraction timer
-    ctTitle: "عداد الطلق", ctStart: "بدأت الطلقة", ctStop: "خلصت الطلقة", ctRunning: "الطلقة شغالة…",
+    ctTitle: "عداد الطلق", ctLong: "الطلقة طولت أكتر من ٣ دقايق. لو خلصت، دوسي «خلصت الطلقة».", ctSaved: t => `اتسجلت طلقة مدتها ${t}`, ctDel: "تمسحي الطلقة دي؟", ctStart: "بدأت الطلقة", ctStop: "خلصت الطلقة", ctRunning: "الطلقة شغالة…",
     ctIntro: "أول ما تحسي بالطلقة دوسي «بدأت»، ولما تخلص دوسي «خلصت». البرنامج بيحسب مدة كل طلقة والوقت بينها وبين اللي قبلها.",
     ctDuration: "المدة", ctInterval: "كل قد إيه", ctAvg: "متوسط آخر ساعة", ctEvery: t => `كل ${t}`, ctLasts: t => `مدتها ${t}`,
     ct511: "الطلق بقى منتظم: كل ٥ دقايق أو أقل، وكل طلقة دقيقة أو أكتر، بقاله ساعة. كلّمي الدكتورة أو روحي المستشفى.",
@@ -167,7 +167,7 @@ const I18N = {
     medCalNote: "Your Calendar rings at medicine time every day, even offline. If you change the times later, delete the old reminder in Calendar and add the new one.",
     delMed: "Delete medicine", nameNeeded: "Enter the medicine name", medSaved: "Saved ✓ Don't forget to add the reminder", confirmDelMed: "Delete this medicine?",
     medEvent: (n, s) => `💊 ${n} (${s})`, medEventNote: "Medicine time — from Nabda", apptQsHeader: "My questions:", fromNabda: "From Nabda",
-    ctTitle: "Contraction timer", ctStart: "Contraction started", ctStop: "Contraction ended", ctRunning: "Contraction in progress…",
+    ctTitle: "Contraction timer", ctLong: "This one has run over 3 minutes. If it has ended, tap “Contraction ended”.", ctSaved: t => `Contraction saved (${t})`, ctDel: "Delete this contraction?", ctStart: "Contraction started", ctStop: "Contraction ended", ctRunning: "Contraction in progress…",
     ctIntro: "Tap “started” when a contraction begins and “ended” when it stops. Nabda times each one and the gap from the previous one.",
     ctDuration: "Duration", ctInterval: "Every", ctAvg: "Last hour average", ctEvery: t => `every ${t}`, ctLasts: t => `lasting ${t}`,
     ct511: "Contractions look regular: 5 minutes apart or less, lasting a minute or more, for an hour. Call your doctor or go to the hospital.",
