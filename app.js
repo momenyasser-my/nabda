@@ -334,6 +334,11 @@ function followHTML() {
 }
 // every question belongs to one appointment (apptId); nothing carries over on its own
 const apptById = id => S.appts.find(a => a.id === id);
+function apptKind(a) {
+  if (a.kind) return a.kind;
+  for (const lang of Object.values(I18N)) { const hit = lang.specialties.find(([, t]) => t === a.title); if (hit) return hit[0]; }
+  return /سونار|كشف|scan|check-up|ultrasound|ob-gyn|نسا/i.test(a.title || "") ? "ob" : "other";
+}
 const nextAppt = () => [...S.appts].filter(a => a.date >= Date.now()).sort((a, b) => a.date - b.date)[0];
 const qsFor = id => S.questions.filter(q => q.apptId === id);
 const isGeneral = q => !q.apptId || !apptById(q.apptId);
@@ -363,10 +368,13 @@ function apptsHTML() {
 function apptForm(a) {
   editingAppt = a;
   const l = L(), isNew = !S.appts.some(x => x.id === a.id);
-  const types = [...new Set([...l.visitTypes, a.title])];
+  const specs = l.specialties, kind = apptKind(a), known = specs.some(([, t]) => t === a.title);
+  const isPregK = k => k === "ob" || k === "us";
   const qs = qsFor(a.id), loose = looseQs(a.id);
   openSheet(isNew ? l.newAppt : l.apptDetails, `
-    <label class="field"><span>${l.visitType}</span><select id="aTitle">${types.map(t => `<option ${t === a.title ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+    <label class="field"><span>${l.specialty}</span><select id="aTitle">${specs.map(([k, t]) => `<option value="${esc(t)}" data-k="${k}" ${t === a.title ? "selected" : ""}>${esc(t)}</option>`).join("")}
+      ${known ? "" : `<option value="${esc(a.title)}" data-k="${kind}" selected>${esc(a.title)}</option>`}<option value="__other" data-k="other">${l.otherSpec}</option></select></label>
+    <label class="field" id="aCustomWrap" hidden><span>${l.otherSpecName}</span><input id="aCustom" placeholder="${l.otherSpecPh}"></label>
     <label class="field"><span>${l.dateTime}</span><input id="aDate" type="datetime-local" value="${toLocalInput(a.date)}"></label>
     <label class="field"><span>${l.doctor}</span><input id="aDoc" value="${esc(a.doctor)}"></label>
     <label class="field"><span>${l.place}</span><input id="aPlace" value="${esc(a.place)}"></label>
@@ -376,16 +384,32 @@ function apptForm(a) {
     <div id="aCarry">${loose.length ? `<button class="btn line block" style="margin-top:8px" data-act="qCarry">${esc(l.carryQs(N(loose.length)))}</button>` : ""}</div>
     <div class="row" style="margin-top:8px"><label class="field grow" style="margin:0"><input id="aNewQ" placeholder="${l.newQ}"></label><button class="iconbtn" data-act="apptAddQ" data-id="${a.id}">+</button></div>
     <div class="sec-title">${l.visitResult}</div>
-    <label class="field"><span>${l.yourKg}</span><input id="aMom" inputmode="decimal" value="${a.momKg ?? ""}"></label>
-    <label class="field"><span>${l.babyWeight}</span><input id="aBaby" inputmode="numeric" value="${a.babyG ?? ""}"></label>
+    <div id="aPreg" ${isPregK(kind) ? "" : "hidden"}>
+      <label class="field"><span>${l.yourKg}</span><input id="aMom" inputmode="decimal" value="${a.momKg ?? ""}"></label>
+      <label class="field"><span>${l.babyWeight}</span><input id="aBaby" inputmode="numeric" value="${a.babyG ?? ""}"></label>
+      <p class="muted small" style="margin:-4px 4px 10px">${l.babyWeightNote}</p></div>
     <label class="field"><span>${l.notes}</span><textarea id="aNotes">${esc(a.notes)}</textarea></label>
-    <label class="btn line block">${l.sonar(!!a.photo)}<input id="aPhoto" type="file" accept="image/*" hidden></label>
+    <label class="btn line block"><span id="aPhotoLbl">${l.photoLabel(kind, !!a.photo)}</span><input id="aPhoto" type="file" accept="image/*" hidden></label>
     ${a.photo ? `<img class="photo-prev" data-photo="${a.photo}" hidden alt="">` : ""}
     <div class="two" style="margin-top:16px"><button class="btn" data-act="apptSave">${l.save}</button>
-    ${isNew ? `<button class="btn soft" data-act="closeSheet">${l.cancel}</button>` : `<button class="btn danger" data-act="apptDel" data-id="${a.id}">${l.del}</button>`}</div>
-    <p class="muted small">${l.babyWeightNote}</p>`, card => {
+    ${isNew ? `<button class="btn soft" data-act="closeSheet">${l.cancel}</button>` : `<button class="btn danger" data-act="apptDel" data-id="${a.id}">${l.del}</button>`}</div>`, card => {
+    const sel = card.querySelector("#aTitle");
+    sel.onchange = () => {
+      const k = sel.selectedOptions[0].dataset.k;
+      card.querySelector("#aCustomWrap").hidden = sel.value !== "__other";
+      if (sel.value === "__other") setTimeout(() => card.querySelector("#aCustom").focus(), 50);
+      card.querySelector("#aPreg").hidden = !isPregK(k);
+      card.querySelector("#aPhotoLbl").textContent = L().photoLabel(k, !!a.photo);
+    };
     card.querySelector("#aPhoto").onchange = async e => { const f = e.target.files[0]; if (!f) return; const pid = uid(); await putPhoto(pid, await readImage(f, 1400)); a._newPhoto = pid; toast(L().sonarAdded); };
   });
+}
+function readApptHead(a) {
+  const sel = $("#aTitle"), other = sel.value === "__other";
+  a.title = other ? ($("#aCustom").value.trim() || L().otherSpec.replace("…", "")) : sel.value;
+  a.kind = sel.selectedOptions[0].dataset.k;
+  a.date = new Date($("#aDate").value).getTime() || a.date;
+  a.doctor = $("#aDoc").value.trim(); a.place = $("#aPlace").value.trim();
 }
 function qRow(q) {
   return `<div class="item" style="align-items:flex-start"><button class="check ${q.asked ? "on" : ""}" data-act="qToggle" data-id="${q.id}">${q.asked ? "✓" : ""}</button>
@@ -634,19 +658,19 @@ const actions = {
   gender: el => { S.settings.gender = el.dataset.k; save(); render(); },
   lang: el => { S.settings.lang = el.dataset.k; save(); render(true); },
   startApp: () => { if (!S.settings.lmp) S.settings.lmp = lmpFromWeeks(24, 0); S.settings.onboarded = true; save(); tab = "home"; render(true); },
-  apptNew: () => { const d = addDays(new Date(), 7); d.setHours(18, 0, 0, 0); apptForm({ id: uid(), date: d.getTime(), title: L().visitTypes[0], doctor: "", place: "", notes: "", momKg: null, babyG: null, photo: null }); },
+  apptNew: () => { const d = addDays(new Date(), 7); d.setHours(18, 0, 0, 0); apptForm({ id: uid(), date: d.getTime(), title: L().specialties[0][1], kind: "ob", doctor: "", place: "", notes: "", momKg: null, babyG: null, photo: null }); },
   apptEdit: el => { const a = S.appts.find(x => x.id === el.dataset.id); if (a) apptForm({ ...a }); },
   apptSave: () => {
     const a = editingAppt; if (!a) return;
-    a.title = $("#aTitle").value; a.date = new Date($("#aDate").value).getTime() || a.date;
-    a.doctor = $("#aDoc").value.trim(); a.place = $("#aPlace").value.trim(); a.notes = $("#aNotes").value.trim();
-    a.momKg = parseNum($("#aMom").value); a.babyG = parseNum($("#aBaby").value);
+    readApptHead(a); a.notes = $("#aNotes").value.trim();
+    const preg = a.kind === "ob" || a.kind === "us";
+    a.momKg = preg ? parseNum($("#aMom").value) : null; a.babyG = preg ? parseNum($("#aBaby").value) : null;
     if (a._newPhoto) { if (a.photo) delPhoto(a.photo); a.photo = a._newPhoto; delete a._newPhoto; }
     const i = S.appts.findIndex(x => x.id === a.id); if (i >= 0) S.appts[i] = a; else S.appts.push(a);
     save(); closeSheet(); toast(L().saved);
   },
   apptDel: async el => { if (!await askConfirm(L().confirmDelAppt, L().del)) return; const a = S.appts.find(x => x.id === el.dataset.id); if (a?.photo) delPhoto(a.photo); S.appts = S.appts.filter(x => x.id !== el.dataset.id); S.questions.forEach(q => { if (q.apptId === el.dataset.id) q.apptId = null; }); save(); closeSheet(); },
-  apptICS: () => { const a = editingAppt; a.title = $("#aTitle").value; a.date = new Date($("#aDate").value).getTime() || a.date; a.doctor = $("#aDoc").value.trim(); a.place = $("#aPlace").value.trim(); apptICS(a); },
+  apptICS: () => { const a = editingAppt; readApptHead(a); apptICS(a); },
   apptAddQ: el => { const t = $("#aNewQ").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: el.dataset.id }); save(); $("#aNewQ").value = ""; refreshQs(); },
   qToggle: el => { const q = S.questions.find(x => x.id === el.dataset.id); if (!q) return; q.asked = !q.asked; save(); haptic(); refreshQs(); },
   qEdit: async el => { const q = S.questions.find(x => x.id === el.dataset.id); if (!q) return; const t = await askText(L().editQ, q.text); if (t) { q.text = t; save(); refreshQs(); } },
