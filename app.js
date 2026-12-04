@@ -748,13 +748,13 @@ async function subscribe(role, id, t) {
     await api("/subscribe", { id: id(), t: t(), role, sub: sub.toJSON(), lang: S.settings.lang });
   } };
 }
-function notifCard(state, body, act) {
+function notifCard(state, body, act, he = false) {
   const l = L();
   const msg = { home: l.notifNeedHome, unsupported: l.notifUnsupported, denied: l.notifDenied }[state];
   return `<div class="card"><b>${l.notifTitle}</b><div class="muted small" style="margin:6px 0 10px">${body}</div>
     ${msg ? `<div class="alert soft">${msg}</div>` : state === "on"
-      ? `<div class="row between"><span class="goal ok" style="margin:0">${l.notifIsOn}</span><button class="btn soft sm" data-act="${act}">${l.notifTest}</button></div>`
-      : `<button class="btn block" data-act="${act}">${l.notifOn}</button>`}</div>`;
+      ? `<div class="row between"><span class="goal ok" style="margin:0">${l.notifIsOn}</span><button class="btn soft sm" data-act="${act}">${he ? l.pNotifTest : l.notifTest}</button></div>`
+                    : `<button class="btn block" data-act="${act}">${he ? l.pNotifOn : l.notifOn}</button>`}</div>`;
 }
 function linkHTML() {
   const l = L(), codeOk = link?.code && link.codeExp > Date.now();
@@ -821,7 +821,7 @@ function partnerHTML() {
   <div class="sec-title">${l.pRemindTitle}</div>
   <div class="nudges">${Object.entries(l.pNudges).map(([k, t]) => `<button class="btn soft" data-act="nudge" data-k="${k}">${t}</button>`).join("")}</div>
   <div class="sec-title">${l.linkSec}</div>
-  ${notifCard(notifState(partner.notif), l.pNotifBody, "pNotifOn")}
+  ${notifCard(notifState(partner.notif), l.pNotifBody, "pNotifOn", true)}
   ${langSeg()}
   <button class="btn block line" style="margin-top:14px" data-act="pUnlink">${l.pUnlink}</button>
   <div class="center muted small" style="margin:24px 0 8px">${l.about}</div>`;

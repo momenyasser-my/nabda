@@ -323,3 +323,4 @@ path.draw { stroke-dasharray: 1; animation: draw 1s var(--ease) both; }
 .nudges { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .p-qs { margin: 6px 0 0; padding-inline-start: 20px; }
 .p-qs li { margin: 4px 0; }
+.nudges > :last-child:nth-child(odd) { grid-column: 1 / -1; }

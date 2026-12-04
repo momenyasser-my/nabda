@@ -115,6 +115,7 @@ const I18N = {
     pCt: "⏱ بتعد الطلق دلوقتي", pCtLastHour: n => `${n} طلقات في آخر ساعة`,
     pRemind: "فكّرها", pRemindTitle: "ابعتلها تذكير", pSent: "اتبعت ✓", pNudges: { med: "💊 الدوا", kicks: "👶 الحركات", water: "💧 مياه", love: "❤️ بحبك", loveAll: "❤️ بحبكم" },
     pNotifBody: "يجيلك تنبيه بصوت لو نسيت الدوا، قبل ميعاد الدكتور، ولو الطلق بقى منتظم، وملخص كل يوم الساعة ٩.",
+    pNotifOn: "شغّل التنبيهات", pNotifTest: "جرّب تنبيه",
     pUnlink: "إلغاء الربط", pUnlinkQ: "هتلغي الربط من التليفون ده؟",
     // onboarding
     welcome: "أهلاً بيكي في نبضة", twoSteps: "خطوتين صغيرين وهنبدأ", whereAreYou: "إنتي في كام؟", start: "يلا نبدأ",
@@ -227,6 +228,7 @@ const I18N = {
     pCt: "⏱ She's timing contractions", pCtLastHour: n => `${n} contractions in the last hour`,
     pRemind: "Remind her", pRemindTitle: "Send her a reminder", pSent: "Sent ✓", pNudges: { med: "💊 Medicine", kicks: "👶 Kicks", water: "💧 Water", love: "❤️ Love you", loveAll: "❤️ Love you both" },
     pNotifBody: "Get a sound alert if she misses a medicine, before doctor's visits, if contractions become regular, and a daily summary at 9 pm.",
+    pNotifOn: "Turn on notifications", pNotifTest: "Send a test",
     pUnlink: "Unlink", pUnlinkQ: "Unlink this phone?",
     welcome: "Welcome to Nabda", twoSteps: "Two quick steps and we're ready", whereAreYou: "How far along are you?", start: "Let's start",
     fruits: ["a poppy seed", "a sesame seed", "a lentil", "a blueberry", "a bean", "a grape", "a date", "a fig", "a lime", "a pea pod",
