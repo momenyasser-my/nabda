@@ -135,6 +135,18 @@ function askConfirm(message, okLabel, danger = true) {
     d.addEventListener("click", e => { const b = e.target.closest("[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === d) done(false); });
   });
 }
+function askText(title, value) {
+  return new Promise(resolve => {
+    const d = document.createElement("div");
+    d.className = "dialog";
+    d.innerHTML = `<div class="dialog-card"><p><b>${esc(title)}</b></p><textarea class="dlg-input" rows="3">${esc(value)}</textarea><div class="two">
+      <button class="btn soft" data-r="0">${L().cancel}</button><button class="btn" data-r="1">${L().save}</button></div></div>`;
+    document.body.appendChild(d); void d.offsetWidth; d.classList.add("open");
+    const ta = d.querySelector("textarea"); setTimeout(() => ta.focus(), 150);
+    const done = v => { d.classList.remove("open"); setTimeout(() => d.remove(), 200); resolve(v); };
+    d.addEventListener("click", e => { const b = e.target.closest("[data-r]"); if (b) done(b.dataset.r === "1" ? ta.value.trim() : null); else if (e.target === d) done(null); });
+  });
+}
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
 
 function setTheme() {
@@ -320,7 +332,13 @@ function followHTML() {
   return `<div class="row between"><h1>${l.followTitle}</h1>${followTab === "appts" ? `<button class="iconbtn" data-act="apptNew" aria-label="+">+</button>` : ""}</div>
     <div class="seg">${segs.map(([k, t]) => `<button class="${followTab === k ? "on" : ""}" data-act="followTab" data-k="${k}">${t}</button>`).join("")}</div><div class="fade-in">${body}</div>`;
 }
-const openQs = () => S.questions.filter(q => !q.asked);
+// every question belongs to one appointment (apptId); nothing carries over on its own
+const apptById = id => S.appts.find(a => a.id === id);
+const nextAppt = () => [...S.appts].filter(a => a.date >= Date.now()).sort((a, b) => a.date - b.date)[0];
+const qsFor = id => S.questions.filter(q => q.apptId === id);
+const isGeneral = q => !q.apptId || !apptById(q.apptId);
+// unasked questions that could be moved into appointment `id`: unlinked ones, or ones left over from a past visit
+const looseQs = id => S.questions.filter(q => !q.asked && q.apptId !== id && (isGeneral(q) || apptById(q.apptId).date < Date.now()));
 function apptsHTML() {
   const l = L(), now = Date.now(), list = [...S.appts].sort((a, b) => a.date - b.date);
   const up = list.filter(a => a.date >= now), past = list.filter(a => a.date < now).reverse();
@@ -330,7 +348,7 @@ function apptsHTML() {
     ${a.notes ? `<div class="muted small">${esc(a.notes).slice(0, 90)}</div>` : ""}</div></div>`;
   let html = "";
   if (up[0]) {
-    const a = up[0], d = dayDiff(new Date(), new Date(a.date)), q = openQs().length;
+    const a = up[0], d = dayDiff(new Date(), new Date(a.date)), q = qsFor(a.id).filter(x => !x.asked).length;
     html += `<div class="card next press" data-act="apptEdit" data-id="${a.id}">
       <div class="small" style="color:var(--accent);font-weight:700">${d === 0 ? l.nextToday : d === 1 ? l.nextTomorrow : l.nextIn(N(d))}</div>
       <div class="big" style="margin:4px 0">${esc(a.title)}</div>
@@ -346,7 +364,7 @@ function apptForm(a) {
   editingAppt = a;
   const l = L(), isNew = !S.appts.some(x => x.id === a.id);
   const types = [...new Set([...l.visitTypes, a.title])];
-  const qs = S.questions.filter(q => !q.asked || q.apptId === a.id);
+  const qs = qsFor(a.id), loose = looseQs(a.id);
   openSheet(isNew ? l.newAppt : l.apptDetails, `
     <label class="field"><span>${l.visitType}</span><select id="aTitle">${types.map(t => `<option ${t === a.title ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
     <label class="field"><span>${l.dateTime}</span><input id="aDate" type="datetime-local" value="${toLocalInput(a.date)}"></label>
@@ -354,7 +372,8 @@ function apptForm(a) {
     <label class="field"><span>${l.place}</span><input id="aPlace" value="${esc(a.place)}"></label>
     <button class="btn soft block" data-act="apptICS">${l.apptCal}</button>
     <div class="sec-title">${l.myQs}</div>
-    <div class="list" id="aQs">${qs.map(q => qRow(q, a.id)).join("") || `<div class="item muted small">${l.noQs}</div>`}</div>
+    <div class="list" id="aQs">${qs.map(q => qRow(q)).join("") || `<div class="item muted small">${l.noQs}</div>`}</div>
+    <div id="aCarry">${loose.length ? `<button class="btn line block" style="margin-top:8px" data-act="qCarry">${esc(l.carryQs(N(loose.length)))}</button>` : ""}</div>
     <div class="row" style="margin-top:8px"><label class="field grow" style="margin:0"><input id="aNewQ" placeholder="${l.newQ}"></label><button class="iconbtn" data-act="apptAddQ" data-id="${a.id}">+</button></div>
     <div class="sec-title">${l.visitResult}</div>
     <label class="field"><span>${l.yourKg}</span><input id="aMom" inputmode="decimal" value="${a.momKg ?? ""}"></label>
@@ -368,17 +387,28 @@ function apptForm(a) {
     card.querySelector("#aPhoto").onchange = async e => { const f = e.target.files[0]; if (!f) return; const pid = uid(); await putPhoto(pid, await readImage(f, 1400)); a._newPhoto = pid; toast(L().sonarAdded); };
   });
 }
-function qRow(q, apptId) {
-  return `<div class="item" style="align-items:flex-start"><button class="check ${q.asked ? "on" : ""}" data-act="qToggle" data-id="${q.id}" data-appt="${apptId || ""}">${q.asked ? "✓" : ""}</button>
-    <div class="grow"><div>${esc(q.text)}</div>${q.asked ? `<input class="small answer" placeholder="${L().answer}" data-answer="${q.id}" value="${esc(q.answer)}">` : ""}</div></div>`;
+function qRow(q) {
+  return `<div class="item" style="align-items:flex-start"><button class="check ${q.asked ? "on" : ""}" data-act="qToggle" data-id="${q.id}">${q.asked ? "✓" : ""}</button>
+    <div class="grow"><div class="${q.asked ? "asked" : ""}">${esc(q.text)}</div>${q.asked ? `<input class="small answer" placeholder="${L().answer}" data-answer="${q.id}" value="${esc(q.answer)}">` : ""}</div>
+    <div class="q-tools"><button class="xbtn" data-act="qEdit" data-id="${q.id}" aria-label="${L().editQ}">✎</button><button class="xbtn" data-act="qDel" data-id="${q.id}" aria-label="${L().del}">✕</button></div></div>`;
+}
+function refreshQs() {
+  if (sheetOpen() && editingAppt && $("#aQs")) {
+    const l = L(), id = editingAppt.id, loose = looseQs(id);
+    $("#aQs").innerHTML = qsFor(id).map(q => qRow(q)).join("") || `<div class="item muted small">${l.noQs}</div>`;
+    $("#aCarry").innerHTML = loose.length ? `<button class="btn line block" style="margin-top:8px" data-act="qCarry">${esc(l.carryQs(N(loose.length)))}</button>` : "";
+  } else render();
 }
 function questionsHTML() {
-  const l = L(), open = openQs(), asked = S.questions.filter(q => q.asked).reverse();
-  const next = [...S.appts].filter(a => a.date >= Date.now()).sort((a, b) => a.date - b.date)[0];
+  const l = L(), now = Date.now();
+  const appts = [...S.appts].sort((a, b) => a.date - b.date);
+  const order = [...appts.filter(a => a.date >= now), ...appts.filter(a => a.date < now).reverse()];
+  const groups = order.map(a => [`${a.title} · ${fmt(a.date, { day: "numeric", month: "short" })}`, qsFor(a.id)]).filter(g => g[1].length);
+  const general = S.questions.filter(isGeneral);
+  if (general.length) groups.push([l.generalQs, general]);
   return `<div class="row"><label class="field grow" style="margin:0"><input id="qNew" placeholder="${l.qPlaceholder}"></label><button class="iconbtn" data-act="qAdd">+</button></div>
     <p class="muted small" style="margin:8px 4px">${l.qNote}</p>
-    ${open.length ? `<div class="sec-title">${l.forNext(N(open.length))}</div><div class="list">${open.map(q => qRow(q, next && next.id)).join("")}</div>` : ""}
-    ${asked.length ? `<div class="sec-title">${l.asked}</div><div class="list">${asked.map(q => { const a = S.appts.find(x => x.id === q.apptId); return `<div class="item" style="display:block"><b>${esc(q.text)}</b>${q.answer ? `<div class="muted small" style="margin-top:4px">${esc(q.answer)}</div>` : ""}${a ? `<div class="small" style="color:var(--accent);margin-top:2px">${fmt(a.date, { day: "numeric", month: "short" })}</div>` : ""}<button class="small muted" style="margin-top:4px" data-act="qDel" data-id="${q.id}">${l.del}</button></div>`; }).join("")}</div>` : ""}
+    ${groups.map(([title, qs]) => `<div class="sec-title">${esc(title)}</div><div class="list">${qs.map(q => qRow(q)).join("")}</div>`).join("")}
     ${!S.questions.length ? `<div class="empty"><div class="big">❓</div>${l.qEmpty}</div>` : ""}`;
 }
 function weightHTML() {
@@ -502,7 +532,7 @@ function medICS(m) {
   })));
 }
 function apptICS(a) {
-  const l = L(), q = openQs().map(x => "• " + x.text).join("\n");
+  const l = L(), q = qsFor(a.id).filter(x => !x.asked).map(x => "• " + x.text).join("\n");
   openICS("nabda-visit", makeICS([{ uid: a.id, start: a.date, duration: "PT1H", title: `🩺 ${a.title}${a.doctor ? " — " + a.doctor : ""}`, place: a.place,
     notes: q ? l.apptQsHeader + "\n" + q : l.fromNabda, alarms: ["-P1D", "-PT2H"] }]));
 }
@@ -615,16 +645,14 @@ const actions = {
     const i = S.appts.findIndex(x => x.id === a.id); if (i >= 0) S.appts[i] = a; else S.appts.push(a);
     save(); closeSheet(); toast(L().saved);
   },
-  apptDel: async el => { if (!await askConfirm(L().confirmDelAppt, L().del)) return; const a = S.appts.find(x => x.id === el.dataset.id); if (a?.photo) delPhoto(a.photo); S.appts = S.appts.filter(x => x.id !== el.dataset.id); save(); closeSheet(); },
+  apptDel: async el => { if (!await askConfirm(L().confirmDelAppt, L().del)) return; const a = S.appts.find(x => x.id === el.dataset.id); if (a?.photo) delPhoto(a.photo); S.appts = S.appts.filter(x => x.id !== el.dataset.id); S.questions.forEach(q => { if (q.apptId === el.dataset.id) q.apptId = null; }); save(); closeSheet(); },
   apptICS: () => { const a = editingAppt; a.title = $("#aTitle").value; a.date = new Date($("#aDate").value).getTime() || a.date; a.doctor = $("#aDoc").value.trim(); a.place = $("#aPlace").value.trim(); apptICS(a); },
-  apptAddQ: el => { const t = $("#aNewQ").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: null }); save(); $("#aNewQ").value = ""; $("#aQs").innerHTML = S.questions.filter(x => !x.asked || x.apptId === el.dataset.id).map(x => qRow(x, el.dataset.id)).join(""); },
-  qToggle: el => {
-    const q = S.questions.find(x => x.id === el.dataset.id); if (!q) return;
-    q.asked = !q.asked; q.apptId = q.asked ? (el.dataset.appt || null) : null; save(); haptic();
-    if (sheetOpen()) { const id = el.dataset.appt; $("#aQs").innerHTML = S.questions.filter(x => !x.asked || x.apptId === id).map(x => qRow(x, id)).join(""); } else render();
-  },
-  qAdd: () => { const t = $("#qNew").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: null }); save(); render(); toast(L().qSaved); },
-  qDel: el => { S.questions = S.questions.filter(x => x.id !== el.dataset.id); save(); render(); },
+  apptAddQ: el => { const t = $("#aNewQ").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: el.dataset.id }); save(); $("#aNewQ").value = ""; refreshQs(); },
+  qToggle: el => { const q = S.questions.find(x => x.id === el.dataset.id); if (!q) return; q.asked = !q.asked; save(); haptic(); refreshQs(); },
+  qEdit: async el => { const q = S.questions.find(x => x.id === el.dataset.id); if (!q) return; const t = await askText(L().editQ, q.text); if (t) { q.text = t; save(); refreshQs(); } },
+  qDel: async el => { if (!await askConfirm(L().confirmDelQ, L().del)) return; S.questions = S.questions.filter(x => x.id !== el.dataset.id); save(); refreshQs(); },
+  qCarry: () => { const id = editingAppt.id; looseQs(id).forEach(q => { q.apptId = id; }); save(); refreshQs(); toast(L().qMoved); },
+  qAdd: () => { const t = $("#qNew").value.trim(); if (!t) return; S.questions.push({ id: uid(), text: t, created: Date.now(), asked: false, answer: "", apptId: nextAppt()?.id || null }); save(); render(); toast(L().qSaved); },
   weightNew: () => openSheet(L().newWeight, `<label class="field"><span>${L().todayWeight}</span><input id="wKg" inputmode="decimal" placeholder="68.5"></label>
     <label class="field"><span>${L().dateL}</span><input id="wDate" type="date" max="${dayKey()}" value="${dayKey()}"></label><button class="btn block" data-act="weightSave">${L().save}</button>`),
   weightSave: () => {

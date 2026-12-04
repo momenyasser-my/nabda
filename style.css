@@ -283,3 +283,10 @@ path.draw { stroke-dasharray: 1; animation: draw 1s var(--ease) both; }
 .btn.danger-solid { background: #d9483b; color: #fff; }
 
 .xbtn { width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 900; margin-inline-start: 6px; }
+
+/* questions */
+.q-tools { display: flex; gap: 6px; flex: 0 0 auto; }
+.q-tools .xbtn { margin: 0; width: 28px; height: 28px; font-size: 13px; }
+.asked { color: var(--muted); }
+.dlg-input { width: 100%; border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; font: inherit; font-size: 16px; margin: 6px 0 10px; outline: 0; resize: vertical; }
+.dlg-input:focus { border-color: var(--accent-mid); }
