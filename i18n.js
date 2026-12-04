@@ -77,7 +77,7 @@ const I18N = {
     ct511: "الطلق بقى منتظم: كل ٥ دقايق أو أقل، وكل طلقة دقيقة أو أكتر، بقاله ساعة. كلّمي الدكتورة أو روحي المستشفى.",
     ctClear: "مسح الطلقات", ctConfirmClear: "تمسحي كل الطلقات المتسجلة؟", ctEmpty: "لسه مفيش طلقات متسجلة.", ctNote: "ده للمتابعة بس. لو نزل ماية أو دم أو الوجع شديد، روحي المستشفى على طول.",
     // hospital bag
-    bagTitle: "شنطة الولادة", bagProgress: (a, b) => `${a} من ${b} جاهزين`, bagAdd: "حاجة تانية…", bagMom: "لرينات", bagBaby: "للبيبي", bagPapers: "الورق", bagMine: "حاجات أضفتيها",
+    bagTitle: "شنطة الولادة", bagEdit: "تعديل", bagProgress: (a, b) => `${a} من ${b} جاهزين`, bagAdd: "حاجة تانية…", bagMom: "لرينات", bagBaby: "للبيبي", bagPapers: "الورق", bagMine: "حاجات أضفتيها",
     bagItems: { id: "البطاقة الشخصية", file: "ملف الحمل والتحاليل والسونار", insurance: "كارت التأمين أو الكارنيه", nightgown: "قميص نوم مريح بيفتح من قدام", bra: "برا رضاعة",
       pads: "فوط ما بعد الولادة", undies: "ملابس داخلية قطن", slippers: "شبشب وشراب", toiletries: "فرشة ومعجون وكريمات", charger: "شاحن الموبايل", snacks: "مياه وسناكس",
       clothesHome: "لبس الخروج من المستشفى", bodies: "٤ بودي", hats: "طاقية ٢", socks: "شرابات وجوانتي", swaddle: "بطانية لفّة", diapers: "حفاضات مقاس مولود", wipes: "مناديل مبللة", babyOut: "طقم الخروج للبيبي", carSeat: "كرسي العربية" },
@@ -172,7 +172,7 @@ const I18N = {
     ctDuration: "Duration", ctInterval: "Every", ctAvg: "Last hour average", ctEvery: t => `every ${t}`, ctLasts: t => `lasting ${t}`,
     ct511: "Contractions look regular: 5 minutes apart or less, lasting a minute or more, for an hour. Call your doctor or go to the hospital.",
     ctClear: "Clear contractions", ctConfirmClear: "Delete all recorded contractions?", ctEmpty: "No contractions recorded yet.", ctNote: "For tracking only. If your waters break, you bleed, or the pain is severe, go to the hospital right away.",
-    bagTitle: "Hospital bag", bagProgress: (a, b) => `${a} of ${b} packed`, bagAdd: "Something else…", bagMom: "For mum", bagBaby: "For baby", bagPapers: "Papers", bagMine: "Added by you",
+    bagTitle: "Hospital bag", bagEdit: "Edit item", bagProgress: (a, b) => `${a} of ${b} packed`, bagAdd: "Something else…", bagMom: "For mum", bagBaby: "For baby", bagPapers: "Papers", bagMine: "Added by you",
     bagItems: { id: "ID card", file: "Pregnancy file, tests & scans", insurance: "Insurance card", nightgown: "Comfy front-opening nightgown", bra: "Nursing bra",
       pads: "Maternity pads", undies: "Cotton underwear", slippers: "Slippers & socks", toiletries: "Toothbrush, toothpaste, creams", charger: "Phone charger", snacks: "Water & snacks",
       clothesHome: "Going-home outfit", bodies: "4 bodysuits", hats: "2 hats", socks: "Socks & mittens", swaddle: "Swaddle blanket", diapers: "Newborn diapers", wipes: "Wipes", babyOut: "Baby's going-home outfit", carSeat: "Car seat" },

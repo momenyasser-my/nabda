@@ -619,7 +619,7 @@ function bagHTML() {
     <div class="progress" style="margin:8px 0 4px"><div style="width:${items.length ? (done / items.length * 100).toFixed(1) : 0}%"></div></div>
     ${groups.map(([g, t]) => { const gi = items.filter(i => i.g === g); return gi.length ? `<div class="sec-title">${t}</div><div class="list">${gi.map(i => `
       <div class="item"><button class="check ${i.done ? "on" : ""}" data-act="bagToggle" data-id="${i.id}">${i.done ? "✓" : ""}</button>
-      <span class="grow ${i.done ? "asked" : ""}">${esc(bagLabel(i))}</span><button class="xbtn" data-act="bagDel" data-id="${i.id}" aria-label="${l.del}">✕</button></div>`).join("")}</div>` : ""; }).join("")}
+      <span class="grow ${i.done ? "asked" : ""}">${esc(bagLabel(i))}</span><div class="q-tools"><button class="xbtn" data-act="bagEdit" data-id="${i.id}" aria-label="${l.bagEdit}">✎</button><button class="xbtn" data-act="bagDel" data-id="${i.id}" aria-label="${l.del}">✕</button></div></div>`).join("")}</div>` : ""; }).join("")}
     <div class="row" style="margin-top:10px"><label class="field grow" style="margin:0"><input id="bagNew" placeholder="${l.bagAdd}"></label><button class="iconbtn" data-act="bagAdd">+</button></div>`;
 }
 function openBag() { openSheet(L().bagTitle, `<div id="bagBox">${bagHTML()}</div>`); }
@@ -704,7 +704,8 @@ const actions = {
   },
   ctClear: async () => { if (!await askConfirm(L().ctConfirmClear, L().del)) return; S.contractions = []; S.ctActive = null; save(); $("#ctBox").innerHTML = ctHTML(); },
   bagToggle: el => { const i = bagItems().find(x => x.id === el.dataset.id); if (i) { i.done = !i.done; save(); haptic(); bagRefresh(); } },
-  bagDel: el => { S.bag = bagItems().filter(x => x.id !== el.dataset.id); save(); bagRefresh(); },
+  bagDel: async el => { const i = bagItems().find(x => x.id === el.dataset.id); if (!i || !await askConfirm(`${L().del}: ${bagLabel(i)}؟`, L().del)) return; S.bag = bagItems().filter(x => x.id !== el.dataset.id); save(); bagRefresh(); },
+  bagEdit: async el => { const i = bagItems().find(x => x.id === el.dataset.id); if (!i) return; const t = await askText(L().bagEdit, bagLabel(i)); if (t) { i.text = t; delete i.key; save(); bagRefresh(); } },
   bagAdd: () => { const t = $("#bagNew").value.trim(); if (!t) return; bagItems().push({ id: uid(), g: "mine", text: t, done: false }); save(); bagRefresh(); },
   kick, session: openSession, history: openHistory, sessStart, sessTap, closeSheet,
   kickMinus: () => {
