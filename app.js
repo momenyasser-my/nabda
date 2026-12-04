@@ -231,7 +231,7 @@ function homeHTML() {
       <div class="muted small" style="margin-top:6px">${esc(l.daysToGo(N(p.daysLeft)))}</div>
     </div>` : `<div class="card press" data-act="editPreg"><b>${esc(l.setPregnancy)}</b><div class="link" style="margin-top:6px">${l.setNow} ›</div></div>`}
   <div class="tools"><button class="tool ${S.ctActive ? "live" : ""}" data-act="ct"><span>⏱</span><b>${l.ctTitle}</b></button>
-    <button class="tool" data-act="bag"><span>🧳</span><b>${l.bagTitle}</b></button></div>
+    <button class="tool" data-act="bag"><span>🧳</span><b>${l.bagTitle}</b></button>${shopTool()}</div>
   <div class="two">
     <button class="btn" data-act="session">${l.countTo10}</button>
     <button class="btn line" data-act="history">${l.history}</button>
@@ -320,7 +320,7 @@ function pregHTML() {
   const bag = S.bag || [], bagDone = bag.filter(i => i.done).length;
   return `<h1>${l.pregTitle}</h1>
   <div class="tools"><button class="tool ${S.ctActive ? "live" : ""}" data-act="ct"><span>⏱</span><b>${l.ctTitle}</b></button>
-    <button class="tool" data-act="bag"><span>🧳</span><b>${l.bagTitle}</b>${bag.length ? `<small>${N(bagDone)}/${N(bag.length)}</small>` : ""}</button></div>
+    <button class="tool" data-act="bag"><span>🧳</span><b>${l.bagTitle}</b>${bag.length ? `<small>${N(bagDone)}/${N(bag.length)}</small>` : ""}</button>${shopTool()}</div>
   <div class="ring"><svg viewBox="0 0 230 230"><circle cx="115" cy="115" r="100" fill="none" stroke="var(--accent-soft)" stroke-width="18"/>
     <circle class="ring-fill" cx="115" cy="115" r="100" fill="none" stroke="var(--accent)" stroke-width="18" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p.progress)}" style="--c:${C}"/></svg>
     <div class="in"><span class="muted small">${l.youAreIn}</span><span class="wk">${esc(l.weekBig(N(p.weeks)))}</span><b>${esc(l.andDays(N(p.days)))}</b><span class="muted small">${N(Math.round(p.progress * 100))}%</span></div></div>
@@ -723,7 +723,7 @@ async function ensureLink() { if (!link) { link = await api("/family", {}); save
 // what the server and the partner see: no photos, only recent kicks / contractions / doses
 function syncPayload() {
   const since = dayKey(addDays(new Date(), -7));
-  return { ...S, bag: null, kicks: S.kicks.filter(t => t > Date.now() - 30 * 864e5), contractions: S.contractions.filter(c => c.s > Date.now() - 864e5),
+  return { ...S, bag: null, shop: null, shopSynced: null, kicks: S.kicks.filter(t => t > Date.now() - 30 * 864e5), contractions: S.contractions.filter(c => c.s > Date.now() - 864e5),
     doses: Object.fromEntries(Object.entries(S.doses).filter(([k]) => k >= since)) };
 }
 let syncTimer;
@@ -811,6 +811,7 @@ function partnerHTML() {
   <div class="card"><div class="row between"><div><div class="muted small">${l.pKicks}</div><b class="pk-num">${N(today.length)}</b></div>
     <button class="btn soft sm" data-act="nudge" data-k="kicks">${l.pRemind}</button></div>
     <div class="muted small">${last ? esc(l.lastKick(timeOf(last))) : ""}</div>${goalLine()}</div>
+  <div class="tools">${shopTool()}</div>
   ${doses.length ? `<div class="sec-title">${l.pMedsToday}</div><div class="list">${medRows}</div>` : ""}
   <div class="sec-title">${l.pNextAppt}</div>
   <div class="card">${a ? `<b>${esc(a.title)}</b>${a.doctor ? ` · ${esc(a.doctor)}` : ""}<div class="muted small">${esc(fmt(a.date, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }))}${a.place ? ` · ${esc(a.place)}` : ""}</div>
@@ -832,12 +833,12 @@ const cloudActions = {
     if (st === "home" || st === "unsupported" || st === "denied") { render(); return; }
     try {
       const s = await subscribe("mom", () => link.id, () => link.write);
-      await ensureLink(); await pushSync(); await s.finish();
+      await ensureLink(); await pushSync(); shopSync(); await s.finish();
       link.notif = true; saveLink(); render(); toast(l.notifIsOn);
     } catch (e) { render(); if (!e.denied) toast(l.notifFail); }
   },
   makeCode: async () => {
-    try { await ensureLink(); await pushSync(); const r = await api("/paircode", { id: link.id, write: link.write }); link.code = r.code; link.codeExp = Date.now() + 7 * 864e5 - 60e3; saveLink(); render(); }
+    try { await ensureLink(); await pushSync(); shopSync(); const r = await api("/paircode", { id: link.id, write: link.write }); link.code = r.code; link.codeExp = Date.now() + 7 * 864e5 - 60e3; saveLink(); render(); }
     catch { toast(L().notifFail); }
   },
   shareCode: async () => {
@@ -868,9 +869,80 @@ const cloudActions = {
   },
 };
 
+// ---------------------------------------------------------------- shared baby shopping list (both phones can add and check off)
+const SHOP_DEFAULT = { clothes: ["body", "onesie", "socks", "hat", "swaddle"], care: ["diapers", "wipes", "rashCream", "wash", "bathtub", "towels"],
+  feed: ["bottles", "sterilizer", "bibs", "nursingPillow"], sleep: ["crib", "sheets", "carSeat", "stroller", "diaperBag"], health: ["thermometer", "aspirator", "nailClipper", "cordCare"] };
+const shopOwner = () => (partner ? partner : S);          // mother keeps it in her data, the partner next to his link
+const shopList = () => { const o = shopOwner(); if (!Array.isArray(o.shop)) o.shop = []; return o.shop; };
+const shopStore = () => (partner ? savePartner() : save());
+const shopTool = () => { const it = shopList().filter(i => !i.del), d = it.filter(i => i.done).length;
+  return `<button class="tool" data-act="shop"><span>🛒</span><b>${L().shopTitle}</b>${it.length ? `<small>${N(d)}/${N(it.length)}</small>` : ""}</button>`; };
+let shopBusy = false, shopAgain = false;
+const shopNotify = [];
+async function shopSync() {
+  const creds = partner ? { id: partner.id, t: partner.read } : link ? { id: link.id, t: link.write } : null;
+  if (!creds) return;
+  if (shopBusy) { shopAgain = true; return; }
+  shopBusy = true;
+  const o = shopOwner(), sentAt = Date.now(), notify = shopNotify.splice(0);
+  try {
+    const r = await api("/shop", { ...creds, items: shopList().filter(i => i.updated > (o.shopSynced || 0)), notify });
+    const newer = new Map(shopList().filter(i => i.updated > sentAt).map(i => [i.id, i]));   // changed while we were waiting
+    const merged = r.items.map(i => newer.get(i.id) || i);
+    for (const [id, i] of newer) if (!merged.some(x => x.id === id)) merged.push(i);
+    o.shop = merged; o.shopSynced = sentAt; shopStore(); if (sheetOpen()) shopRefresh(); else if (partner || tab === "home" || tab === "preg") render();
+  } catch { shopNotify.unshift(...notify); }
+  shopBusy = false;
+  if (shopAgain) { shopAgain = false; shopSync(); }
+}
+function shopChanged(item, notifyKind) {
+  item.updated = Date.now(); shopStore(); shopRefresh();
+  if (notifyKind) shopNotify.push({ id: item.id, kind: notifyKind, text: item.text });
+  shopSync();
+}
+function shopHTML() {
+  const l = L(), items = shopList().filter(i => !i.del), done = items.filter(i => i.done).length;
+  const me = partner ? "partner" : "mom";
+  const by = i => i.by === me || i.cat !== "other" ? "" : `<div class="muted small">${esc(i.by === "partner" ? l.shopByPartner : l.shopByMom(S.settings.momName))}</div>`;
+  const groups = Object.entries(l.shopCats).map(([k, t]) => {
+    const g = items.filter(i => (i.cat in l.shopCats ? i.cat : "other") === k).sort((a, b) => a.done - b.done);
+    return g.length ? `<div class="sec-title">${t}</div><div class="list">${g.map(i => `
+      <div class="item"><button class="check ${i.done ? "on" : ""}" data-act="shopToggle" data-id="${i.id}">${i.done ? "✓" : ""}</button>
+      <div class="grow"><span class="${i.done ? "asked" : ""}">${esc(i.text)}</span>${by(i)}</div>
+      <div class="q-tools"><button class="xbtn" data-act="shopEdit" data-id="${i.id}" aria-label="${l.shopEdit}">✎</button><button class="xbtn" data-act="shopDel" data-id="${i.id}" aria-label="${l.del}">✕</button></div></div>`).join("")}</div>` : "";
+  }).join("");
+  return `${!partner && !link ? `<div class="alert soft" style="margin-bottom:10px">${l.shopLinkHint}</div>` : ""}
+    ${items.length ? `<b>${esc(l.shopProgress(N(done), N(items.length)))}</b>${groups}` : `<p class="muted center">${l.shopEmpty}</p><button class="btn block soft" data-act="shopSeed">${l.shopSeed}</button>`}
+    <div class="row" style="margin-top:12px"><label class="field grow" style="margin:0"><input id="shopNew" placeholder="${l.shopAdd}"></label><button class="iconbtn" data-act="shopAdd">+</button></div>`;
+}
+function openShop() { openSheet(L().shopTitle, `<div id="shopBox">${shopHTML()}</div>`); shopSync(); }
+function shopRefresh() {
+  const b = $("#shopBox"); if (!b) return;
+  const inp = $("#shopNew"), keep = inp && inp.value, focused = document.activeElement === inp;
+  b.innerHTML = shopHTML();
+  if (keep) $("#shopNew").value = keep; if (focused) $("#shopNew").focus();
+}
+const shopFind = el => shopList().find(x => x.id === el.dataset.id);
+const shopActions = {
+  shop: openShop,
+  shopToggle: el => { const i = shopFind(el); if (!i) return; i.done = !i.done; haptic(); shopChanged(i, i.done ? "done" : null); },
+  shopEdit: async el => { const i = shopFind(el); if (!i) return; const t = await askText(L().shopEdit, i.text); if (t) { i.text = t; shopChanged(i); } },
+  shopDel: async el => { const i = shopFind(el); if (!i || !await askConfirm(`${L().del}: ${i.text}؟`, L().del)) return; i.del = true; shopChanged(i); },
+  shopAdd: () => {
+    const inp = $("#shopNew"), t = inp.value.trim(); if (!t) return;
+    const i = { id: uid(), text: t, cat: "other", done: false, by: partner ? "partner" : "mom", del: false };
+    shopList().push(i); inp.value = ""; shopChanged(i, "add"); $("#shopNew").focus();
+  },
+  shopSeed: () => {
+    const by = partner ? "partner" : "mom", now = Date.now();
+    for (const [cat, keys] of Object.entries(SHOP_DEFAULT)) keys.forEach(k => shopList().push({ id: uid(), text: L().shopItems[k], cat, done: false, by, del: false, updated: now }));
+    shopStore(); shopRefresh(); shopSync();
+  },
+};
+
 // ---------------------------------------------------------------- events
 const actions = {
-  ...cloudActions,
+  ...cloudActions, ...shopActions,
   ct: openCT, bag: openBag,
   ctToggle: () => {
     const redraw = () => { const b = $("#ctBox"); if (b) b.innerHTML = ctHTML(); ctTick(); };
@@ -997,6 +1069,7 @@ document.addEventListener("input", e => { const k = e.target.dataset.set; if (k 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (partner) refreshPartner(); else scheduleSync(300);
+  shopSync();
   if (!sheetOpen()) render();
 });
 setInterval(() => { if (partner && !document.hidden) refreshPartner(); }, 60e3);
@@ -1012,3 +1085,5 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 { const t = new URLSearchParams(location.search).get("tab"); if (t && ["home", "preg", "follow", "meds", "settings"].includes(t)) tab = t; }
 if (partner) { usePartnerState(); refreshPartner(); } else scheduleSync(500);
 render(true);
+shopSync();
+if (new URLSearchParams(location.search).get("open") === "shop") openShop();
