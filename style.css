@@ -314,3 +314,12 @@ path.draw { stroke-dasharray: 1; animation: draw 1s var(--ease) both; }
 
 .alert.soft { background: #fff7ee; font-weight: 600; }
 .ct-cell + .xbtn { margin-inline-start: 4px; }
+
+/* notifications + partner */
+.pair-code { font-size: 40px; font-weight: 800; letter-spacing: 6px; color: var(--accent); direction: ltr; margin: 2px 0; }
+.partner-hero { padding: 14px; }
+.partner-hero .baby { width: 92px; height: 92px; flex: none; }
+.pk-num { font-size: 38px; color: var(--accent); line-height: 1.1; }
+.nudges { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.p-qs { margin: 6px 0 0; padding-inline-start: 20px; }
+.p-qs li { margin: 4px 0; }

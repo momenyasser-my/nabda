@@ -25,7 +25,11 @@ let S = (() => {
   try { const s = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); s.settings = Object.assign(blank().settings, s.settings); return s; }
   catch { return blank(); }
 })();
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { alert(L().storageFull); } };
+const LINK_KEY = "nabda.link", PARTNER_KEY = "nabda.partner";
+const readJSON = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } };
+let link = readJSON(LINK_KEY);         // mother: { id, write, read, notif, code, codeExp }
+let partner = readJSON(PARTNER_KEY);   // partner: { id, read, lang, notif, cache, updated }
+const save = () => { if (partner) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { alert(L().storageFull); } scheduleSync(); };
 
 // language
 const L = () => I18N[S.settings.lang] || I18N.ar;
@@ -190,6 +194,7 @@ const babyImg = (size = 210) => `<img class="baby" src="${babySrc()}" width="${s
 function render(animate = false) {
   setTheme();
   const scr = $("#screen");
+  if (partner) { $("#tabs").style.display = "none"; scr.innerHTML = partnerHTML(); scr.classList.remove("enter"); if (animate) { void scr.offsetWidth; scr.classList.add("enter"); } return; }
   if (!S.settings.onboarded) { $("#tabs").style.display = "none"; scr.innerHTML = onboardingHTML(); bindPregEditor(scr); return; }
   $("#tabs").style.display = "";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
@@ -682,6 +687,7 @@ function settingsHTML() {
   <div class="sec-title">${l.pregnancy}</div>${pregEditorHTML()}<div class="card" id="pSum"></div>
   <div class="sec-title">${l.weightSec}</div>
   <label class="field"><span>${l.preWeight}</span><input data-set="preWeight" inputmode="decimal" value="${S.settings.preWeight ?? ""}"></label>
+  ${linkHTML()}
   <div class="sec-title">${l.homeScreen}</div>
   <div class="card install"><b>${isStandalone() ? l.installed : l.installTitle}</b><div class="muted small" style="margin-top:6px">${l.installBody}</div></div>
   <div class="sec-title">${l.backup}</div>
@@ -696,11 +702,175 @@ function onboardingHTML() {
   <label class="field"><span>${l.yourName}</span><input data-set="momName" value="${esc(S.settings.momName)}" placeholder="${l.yourNamePh}"></label>
   <div class="sec-title">${l.babyGender}</div>${genderSeg()}
   <div class="sec-title">${l.whereAreYou}</div>${pregEditorHTML()}
-  <button class="btn block" style="margin-top:10px" data-act="startApp">${l.start}</button></div>`;
+  <button class="btn block" style="margin-top:10px" data-act="startApp">${l.start}</button>
+  <button class="btn block line" style="margin-top:22px" data-act="partnerJoin">💑 ${l.iAmPartner}</button></div>`;
 }
+
+// ---------------------------------------------------------------- cloud: sound reminders + partner (only after she turns it on)
+const API = "https://nabda-api.nabda-app.workers.dev/api";
+const VAPID = "BJEgiLhDQ54fETIcZgE6GY5jUssBafNnm-GpzWyEAfRyYM9hPJxvFm1Al1uXi0pOYFqwBX59pKaR38TIIgo2zns";
+const APP_URL = "https://momenyasser-my.github.io/nabda/";
+const saveLink = () => localStorage.setItem(LINK_KEY, JSON.stringify(link));
+const savePartner = () => localStorage.setItem(PARTNER_KEY, JSON.stringify(partner));
+async function api(path, body) {
+  const r = await fetch(API + path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || r.status), { status: r.status });
+  return data;
+}
+async function ensureLink() { if (!link) { link = await api("/family", {}); saveLink(); } return link; }
+
+// what the server and the partner see: no photos, only recent kicks / contractions / doses
+function syncPayload() {
+  const since = dayKey(addDays(new Date(), -7));
+  return { ...S, bag: null, kicks: S.kicks.filter(t => t > Date.now() - 30 * 864e5), contractions: S.contractions.filter(c => c.s > Date.now() - 864e5),
+    doses: Object.fromEntries(Object.entries(S.doses).filter(([k]) => k >= since)) };
+}
+let syncTimer;
+function scheduleSync(delay = 1500) { if (!link || partner) return; clearTimeout(syncTimer); syncTimer = setTimeout(pushSync, delay); }
+async function pushSync() {
+  if (!link) return;
+  try { await api("/sync", { id: link.id, write: link.write, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, state: syncPayload(), ctAlert: ctStats().regular }); }
+  catch (e) { if (e.status === 403) { link = null; localStorage.removeItem(LINK_KEY); } }
+}
+
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const pushReady = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const notifState = flag => !pushReady() ? (isIOS && !isStandalone() ? "home" : "unsupported") : Notification.permission === "denied" ? "denied" : flag && Notification.permission === "granted" ? "on" : "off";
+function b64u(s) { const b = atob((s + "=".repeat((4 - s.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+// must start from a tap: iOS only shows the permission prompt for a direct user action
+async function subscribe(role, id, t) {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw Object.assign(new Error("denied"), { denied: true });
+  return { perm, finish: async () => {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID) });
+    await api("/subscribe", { id: id(), t: t(), role, sub: sub.toJSON(), lang: S.settings.lang });
+  } };
+}
+function notifCard(state, body, act) {
+  const l = L();
+  const msg = { home: l.notifNeedHome, unsupported: l.notifUnsupported, denied: l.notifDenied }[state];
+  return `<div class="card"><b>${l.notifTitle}</b><div class="muted small" style="margin:6px 0 10px">${body}</div>
+    ${msg ? `<div class="alert soft">${msg}</div>` : state === "on"
+      ? `<div class="row between"><span class="goal ok" style="margin:0">${l.notifIsOn}</span><button class="btn soft sm" data-act="${act}">${l.notifTest}</button></div>`
+      : `<button class="btn block" data-act="${act}">${l.notifOn}</button>`}</div>`;
+}
+function linkHTML() {
+  const l = L(), codeOk = link?.code && link.codeExp > Date.now();
+  return `<div class="sec-title">${l.linkSec}</div>
+  ${notifCard(notifState(link?.notif), l.notifBody, "notifOn")}
+  <div class="card"><b>${l.partnerTitle}</b><div class="muted small" style="margin:6px 0 10px">${l.partnerBody}</div>
+    ${codeOk ? `<div class="center"><div class="muted small">${l.codeIs}</div><div class="pair-code">${esc(link.code)}</div></div>
+      <div class="muted small" style="margin:8px 0">${l.codeHow}</div><button class="btn block" data-act="shareCode">${l.shareCode}</button>`
+      : `<button class="btn block line" data-act="makeCode">${l.makeCode}</button>`}</div>
+  <div class="muted small" style="margin:-4px 4px 8px">${l.cloudNote}</div>`;
+}
+
+// ---------------------------------------------------------------- partner (read-only follow-along screen)
+function usePartnerState() {
+  const st = partner.cache || {};
+  S = Object.assign(blank(), st);
+  S.settings = Object.assign(blank().settings, st.settings, { lang: partner.lang || "ar", onboarded: true });
+}
+let partnerBusy = false;
+async function refreshPartner(show = false) {
+  if (!partner || partnerBusy) return; partnerBusy = true;
+  try {
+    const r = await api(`/state?id=${encodeURIComponent(partner.id)}&t=${encodeURIComponent(partner.read)}`);
+    partner.cache = r.state; partner.updated = r.updated; savePartner(); usePartnerState();
+    if (!sheetOpen()) render();
+  } catch (e) { if (show) toast(L().notifFail); }
+  partnerBusy = false;
+}
+function partnerHTML() {
+  const l = L(), p = pregnancy(), mom = S.settings.momName;
+  if (!partner.cache) return `<h1>${esc(l.pFollow(""))}</h1><div class="card center muted">${l.pNoData}</div>
+    <button class="btn block soft" data-act="pRefresh">${l.pRefresh}</button><button class="btn block line" style="margin-top:10px" data-act="pUnlink">${l.pUnlink}</button>`;
+  const today = kicksOn(new Date()), last = today.length ? Math.max(...today) : null;
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes(), dk = dayKey();
+  const doses = S.meds.filter(m => m.active).flatMap(m => medSlots(m).map(s => ({ m, s }))).sort((a, b) => slotMinutes(a.m, a.s) - slotMinutes(b.m, b.s));
+  const medRows = doses.map(({ m, s }) => {
+    const taken = S.doses[dk]?.[`${m.id}-${s}`], at = slotMinutes(m, s), late = !taken && nowMin > at + 30;
+    return `<div class="item"><div class="grow"><b>${esc(m.name)}</b><div class="muted small">${esc(slotName(s))} · ${timeLabel(at)}</div></div>
+      ${taken ? `<span class="badge ok">${l.pTaken}</span>` : late ? `<button class="btn sm" data-act="nudge" data-k="med">${l.pRemind}</button>` : `<span class="muted small">${l.pPending}</span>`}</div>`;
+  }).join("");
+  const a = nextAppt(), qs = a ? qsFor(a.id).filter(q => !q.asked) : [];
+  const st = ctStats(), ctLive = S.ctActive || st.recent.length;
+  const lastW = [...S.weights].sort((x, y) => y.date - x.date)[0], lastB = [...S.babyWeights, ...S.appts.filter(x => x.babyG).map(x => ({ date: x.date, g: x.babyG }))].sort((x, y) => y.date - x.date)[0];
+  const size = p && p.weeks >= 4 ? sizeFor(p.weeks) : null;
+  return `<div class="row between"><h1 style="margin-bottom:0">${esc(l.pFollow(mom))}</h1><button class="btn soft sm" data-act="pRefresh">↻ ${l.pRefresh}</button></div>
+  <div class="muted small" style="margin:2px 2px 12px">${partner.updated ? esc(l.pUpdated(fmt(partner.updated, { weekday: "short", hour: "numeric", minute: "2-digit" }))) : ""}</div>
+  ${ctLive ? `<div class="alert">${l.pCt}<br>${esc(l.pCtLastHour(N(st.recent.length)))}${st.avgGap ? ` · ${esc(l.ctEvery(fmtDur(st.avgGap)))} · ${esc(l.ctLasts(fmtDur(st.avgDur)))}` : ""}${st.regular ? `<br><b>${l.ct511}</b>` : ""}</div>` : ""}
+  <div class="hero partner-hero">
+    <div class="row" style="gap:12px">${babyImg(92)}<div class="grow">
+      ${p ? `<b class="big">${esc(l.weekDays(N(p.weeks), N(p.days)))}</b><div class="muted small">${l.due}: ${longDate(p.due)}</div><div class="muted small">${esc(l.daysToGo(N(p.daysLeft)))}</div>` : ""}
+      ${size ? `<div class="small" style="margin-top:4px">${size.emoji} ${esc(fruitName(size))}</div>` : ""}</div></div>
+    ${p ? `<div class="progress" style="margin-top:10px"><div style="width:${(p.progress * 100).toFixed(1)}%"></div></div>` : ""}
+  </div>
+  <div class="card"><div class="row between"><div><div class="muted small">${l.pKicks}</div><b class="pk-num">${N(today.length)}</b></div>
+    <button class="btn soft sm" data-act="nudge" data-k="kicks">${l.pRemind}</button></div>
+    <div class="muted small">${last ? esc(l.lastKick(timeOf(last))) : ""}</div>${goalLine()}</div>
+  ${doses.length ? `<div class="sec-title">${l.pMedsToday}</div><div class="list">${medRows}</div>` : ""}
+  <div class="sec-title">${l.pNextAppt}</div>
+  <div class="card">${a ? `<b>${esc(a.title)}</b>${a.doctor ? ` · ${esc(a.doctor)}` : ""}<div class="muted small">${esc(fmt(a.date, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }))}${a.place ? ` · ${esc(a.place)}` : ""}</div>
+    ${qs.length ? `<div class="muted small" style="margin-top:10px">${l.pQuestions}</div><ul class="p-qs">${qs.map(q => `<li>${esc(q.text)}</li>`).join("")}</ul>` : ""}` : `<span class="muted">${l.pNoAppt}</span>`}</div>
+  ${lastW || lastB ? `<div class="sec-title">${l.pWeights}</div><div class="card two">
+    ${lastW ? `<div><div class="muted small">${l.pMom}</div><b dir="ltr">${num(lastW.kg, 1)} kg</b><div class="muted small">${esc(fmt(lastW.date, { day: "numeric", month: "short" }))}</div></div>` : "<div></div>"}
+    ${lastB ? `<div><div class="muted small">${l.pBaby}</div><b dir="ltr">${N(lastB.g)} g</b><div class="muted small">${esc(fmt(lastB.date, { day: "numeric", month: "short" }))}</div></div>` : "<div></div>"}</div>` : ""}
+  <div class="sec-title">${l.pRemindTitle}</div>
+  <div class="nudges">${Object.entries(l.pNudges).map(([k, t]) => `<button class="btn soft" data-act="nudge" data-k="${k}">${t}</button>`).join("")}</div>
+  <div class="sec-title">${l.linkSec}</div>
+  ${notifCard(notifState(partner.notif), l.pNotifBody, "pNotifOn")}
+  ${langSeg()}
+  <button class="btn block line" style="margin-top:14px" data-act="pUnlink">${l.pUnlink}</button>
+  <div class="center muted small" style="margin:24px 0 8px">${l.about}</div>`;
+}
+const cloudActions = {
+  notifOn: async () => {
+    const l = L(), st = notifState(link?.notif);
+    if (st === "home" || st === "unsupported" || st === "denied") { render(); return; }
+    try {
+      const s = await subscribe("mom", () => link.id, () => link.write);
+      await ensureLink(); await pushSync(); await s.finish();
+      link.notif = true; saveLink(); render(); toast(l.notifIsOn);
+    } catch (e) { render(); if (!e.denied) toast(l.notifFail); }
+  },
+  makeCode: async () => {
+    try { await ensureLink(); await pushSync(); const r = await api("/paircode", { id: link.id, write: link.write }); link.code = r.code; link.codeExp = Date.now() + 7 * 864e5 - 60e3; saveLink(); render(); }
+    catch { toast(L().notifFail); }
+  },
+  shareCode: async () => {
+    const text = L().shareText(link.code, APP_URL);
+    try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast(L().saved); } } catch { }
+  },
+  partnerJoin: async () => {
+    const code = await askText(L().enterCode, ""); if (!code) return;
+    try {
+      const r = await api("/pair", { code: code.replace(/[٠-٩]/g, c => "٠١٢٣٤٥٦٧٨٩".indexOf(c)) });
+      partner = { id: r.id, read: r.read, lang: S.settings.lang }; savePartner(); usePartnerState(); render(true); refreshPartner(true);
+    } catch (e) { toast(e.status === 404 ? L().badCode : L().notifFail); }
+  },
+  pRefresh: () => refreshPartner(true),
+  pNotifOn: async () => {
+    const l = L(), st = notifState(partner.notif);
+    if (st === "home" || st === "unsupported" || st === "denied") { render(); return; }
+    try { const s = await subscribe("partner", () => partner.id, () => partner.read); await s.finish(); partner.notif = true; savePartner(); render(); toast(l.notifIsOn); }
+    catch (e) { render(); if (!e.denied) toast(l.notifFail); }
+  },
+  nudge: async el => {
+    try { await api("/nudge", { id: partner.id, t: partner.read, kind: el.dataset.k }); haptic(); toast(L().pSent); } catch { toast(L().notifFail); }
+  },
+  pUnlink: async () => {
+    if (!await askConfirm(L().pUnlinkQ, L().pUnlink)) return;
+    try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) { api("/unsubscribe", { endpoint: sub.endpoint }).catch(() => { }); await sub.unsubscribe(); } } catch { }
+    partner = null; localStorage.removeItem(PARTNER_KEY); location.replace("./");
+  },
+};
 
 // ---------------------------------------------------------------- events
 const actions = {
+  ...cloudActions,
   ct: openCT, bag: openBag,
   ctToggle: () => {
     const redraw = () => { const b = $("#ctBox"); if (b) b.innerHTML = ctHTML(); ctTick(); };
@@ -743,7 +913,7 @@ const actions = {
   followTab: el => { followTab = el.dataset.k; render(); },
   editPreg: () => { tab = "settings"; pregMode = "due"; render(true); setTimeout(() => $("#pD")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80); },
   gender: el => { S.settings.gender = el.dataset.k; save(); render(); },
-  lang: el => { S.settings.lang = el.dataset.k; save(); render(true); },
+  lang: el => { S.settings.lang = el.dataset.k; if (partner) { partner.lang = el.dataset.k; savePartner(); } save(); render(true); },
   startApp: () => { if (!S.settings.lmp) S.settings.lmp = lmpFromWeeks(24, 0); S.settings.onboarded = true; save(); tab = "home"; render(true); },
   apptNew: () => { const d = addDays(new Date(), 7); d.setHours(18, 0, 0, 0); apptForm({ id: uid(), date: d.getTime(), title: L().specialties[0][1], kind: "ob", doctor: "", place: "", notes: "", momKg: null, babyG: null, photo: null }); },
   apptEdit: el => { const a = S.appts.find(x => x.id === el.dataset.id); if (a) apptForm({ ...a }); },
@@ -824,7 +994,12 @@ document.addEventListener("change", async e => {
   }
 });
 document.addEventListener("input", e => { const k = e.target.dataset.set; if (k === "babyName" || k === "momName") { S.settings[k] = e.target.value; save(); } });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetOpen()) render(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (partner) refreshPartner(); else scheduleSync(300);
+  if (!sheetOpen()) render();
+});
+setInterval(() => { if (partner && !document.hidden) refreshPartner(); }, 60e3);
 
 // new day = counter back to zero, even if the app stays open past midnight
 (function midnight() {
@@ -833,4 +1008,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && !s
 })();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
+// opened from a notification → go straight to the right tab
+{ const t = new URLSearchParams(location.search).get("tab"); if (t && ["home", "preg", "follow", "meds", "settings"].includes(t)) tab = t; }
+if (partner) { usePartnerState(); refreshPartner(); } else scheduleSync(500);
 render(true);
