@@ -113,7 +113,7 @@ const I18N = {
     pKicks: "حركات البيبي النهارده", pMedsToday: "أدوية النهارده", pTaken: "✓ خدته", pPending: "لسه", pLate: "متأخر",
     pNextAppt: "الميعاد الجاي", pNoAppt: "مفيش مواعيد جاية", pQuestions: "أسئلة للدكتور", pWeights: "الأوزان", pMom: "الأم", pBaby: "البيبي",
     pCt: "⏱ بتعد الطلق دلوقتي", pCtLastHour: n => `${n} طلقات في آخر ساعة`,
-    pRemind: "فكّرها", pRemindTitle: "ابعتلها تذكير", pSent: "اتبعت ✓", pNudges: { med: "💊 الدوا", kicks: "👶 الحركات", water: "💧 مية", love: "❤️ بحبك", loveAll: "❤️ بحبكم" },
+    pRemind: "فكّرها", pRemindTitle: "ابعتلها تذكير", pSent: "اتبعت ✓", pNudges: { med: "💊 الدوا", kicks: "👶 الحركات", water: "💧 مياه", love: "❤️ بحبك", loveAll: "❤️ بحبكم" },
     pNotifBody: "يجيلك تنبيه بصوت لو نسيت الدوا، قبل ميعاد الدكتور، ولو الطلق بقى منتظم، وملخص كل يوم الساعة ٩.",
     pUnlink: "إلغاء الربط", pUnlinkQ: "هتلغي الربط من التليفون ده؟",
     // onboarding
