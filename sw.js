@@ -1,5 +1,5 @@
 // Offline support: try the network first (so updates show right away), fall back to the cache when offline.
-const CACHE = "nabda-v17";
+const CACHE = "nabda-v19";
 const FILES = ["./", "index.html", "style.css", "i18n.js", "app.js", "manifest.webmanifest",
                "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
                "img/baby_girl.png", "img/baby_boy.png"];

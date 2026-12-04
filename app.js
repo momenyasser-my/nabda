@@ -19,7 +19,7 @@ const parseNum = s => { const v = parseFloat(String(s || "").replace(/[٠-٩]/g,
 const KEY = "nabda.v1";
 const blank = () => ({
   settings: { lang: "ar", momName: "", babyName: "", gender: "girl", lmp: "", preWeight: null, onboarded: false },
-  kicks: [], sessions: [], meds: [], doses: {}, appts: [], questions: [], weights: [], babyWeights: []
+  kicks: [], sessions: [], meds: [], doses: {}, appts: [], questions: [], weights: [], babyWeights: [], contractions: [], ctActive: null, bag: null
 });
 let S = (() => {
   try { const s = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); s.settings = Object.assign(blank().settings, s.settings); return s; }
@@ -93,7 +93,9 @@ const sizeFor = w => SIZES[Math.min(40, Math.max(4, w)) - 4];
 const fruitName = s => L().fruits[s.i];
 const typicalWeight = w => { if (w < 4) return null; const lo = sizeFor(Math.floor(w)), hi = sizeFor(Math.ceil(w)); return lo.g + (hi.g - lo.g) * (w - Math.floor(w)); };
 const kicksOn = d => { const k = dayKey(d); return S.kicks.filter(t => dayKey(t) === k); };
-const GOAL = 10;   // daily target: 10 felt movements
+const GOAL = 10, H12 = 12 * 3600e3;   // target: 10 felt movements within 12 hours
+// true if some 12-hour window of these kicks holds 10 or more
+const tenIn12 = list => { const k = [...list].sort((a, b) => a - b); for (let i = 0; i + GOAL - 1 < k.length; i++) if (k[i + GOAL - 1] - k[i] <= H12) return true; return false; };
 const medSlots = m => (m.times === 3 ? [0, 2, 1] : m.times === 2 ? [0, 1] : [m.onceSlot || 0]);   // 0 morning, 2 afternoon, 1 evening
 const slotMinutes = (m, s) => (s === 0 ? m.morning : s === 2 ? (m.noon ?? 840) : m.evening);
 const slotName = s => (s === 0 ? L().morning : s === 2 ? L().noon : L().evening);
@@ -213,7 +215,7 @@ function homeHTML() {
     <div class="hint">${esc(l.tapHint(babyName()))}</div>
     <div class="count"><span class="num" id="kickNum">${N(today.length)}</span><span class="lbl">${esc(l.kicksToday)}</span></div>
     <div class="muted small center" id="lastKick">${last ? esc(l.lastKick(timeOf(last))) : "&nbsp;"}</div>
-    <div id="goalLine">${goalLine(today.length)}</div>
+    <div id="goalLine">${goalLine()}</div>
     <div class="count-actions"><button data-act="kickMinus">${l.minusOne}</button><button data-act="kickReset">${l.resetToday}</button></div>
   </div>
   ${p ? `<div class="card preg-card press" data-tab-go="preg">
@@ -223,20 +225,22 @@ function homeHTML() {
       <div class="progress" style="margin-top:10px"><div style="width:${(p.progress * 100).toFixed(1)}%"></div></div>
       <div class="muted small" style="margin-top:6px">${esc(l.daysToGo(N(p.daysLeft)))}</div>
     </div>` : `<div class="card press" data-act="editPreg"><b>${esc(l.setPregnancy)}</b><div class="link" style="margin-top:6px">${l.setNow} ›</div></div>`}
+  <div class="tools"><button class="tool ${S.ctActive ? "live" : ""}" data-act="ct"><span>⏱</span><b>${l.ctTitle}</b></button>
+    <button class="tool" data-act="bag"><span>🧳</span><b>${l.bagTitle}</b></button></div>
   <div class="two">
     <button class="btn" data-act="session">${l.countTo10}</button>
     <button class="btn line" data-act="history">${l.history}</button>
   </div>
   <div class="card"><h2>${l.last7}</h2><div id="weekBars">${weekBars()}</div></div>`;
 }
-function goalLine(n) {
-  const l = L();
-  return n >= GOAL ? `<div class="goal ok">${esc(l.goalReached)}</div>` : `<div class="goal">${esc(l.goalLeft(N(GOAL - n)))}</div>`;
+function goalLine() {
+  const l = L(), today = kicksOn(new Date()), n = today.filter(t => t > Date.now() - H12).length;
+  return tenIn12(today) ? `<div class="goal ok">${esc(l.goalReached)}</div>` : `<div class="goal">${esc(l.goalLeft(N(GOAL - n)))}</div>`;
 }
 function weekBars() {
   return barsHTML([...Array(7)].map((_, i) => {
     const d = addDays(new Date(), i - 6), n = kicksOn(d).length;
-    return { n, label: i === 6 ? L().today : fmt(d, { weekday: "short" }), cls: n >= GOAL ? "ok" : (i === 6 ? "" : "low") };
+    return { n, label: i === 6 ? L().today : fmt(d, { weekday: "short" }), cls: tenIn12(kicksOn(d)) ? "ok" : (i === 6 ? "" : "low") };
   })) + `<div class="legend"><span><i class="dot ok"></i>${L().legendOk}</span><span><i class="dot low"></i>${L().legendLow}</span></div>`;
 }
 function kick() {
@@ -258,7 +262,7 @@ function refreshCounts() {
   n.textContent = N(today.length); n.classList.remove("pop"); void n.offsetWidth; n.classList.add("pop");
   $("#lastKick").innerHTML = today.length ? esc(L().lastKick(timeOf(Math.max(...today)))) : "&nbsp;";
   $("#weekBars").innerHTML = weekBars();
-  const g = $("#goalLine"); if (g) g.innerHTML = goalLine(today.length);
+  const g = $("#goalLine"); if (g) g.innerHTML = goalLine();
 }
 
 // count-to-10 session
@@ -298,7 +302,7 @@ function openHistory() {
   openSheet(l.historyTitle, keys.length ? `<div class="list">${keys.map(k => `
     <details class="item" style="display:block"><summary class="row between" style="list-style:none">
       <span>${k === dayKey() ? l.today : fmt(parseDay(k), { weekday: "long", day: "numeric", month: "long" })}</span>
-      <span class="row" style="gap:8px"><b style="color:var(--accent)">${esc(l.kicksN(N(byDay[k].length)))}</b>${byDay[k].length >= GOAL ? `<span class="badge ok">${l.dayOk}</span>` : (k === dayKey() ? "" : `<span class="badge low">${l.dayLow}</span>`)}</span></summary>
+      <span class="row" style="gap:8px"><b style="color:var(--accent)">${esc(l.kicksN(N(byDay[k].length)))}</b>${tenIn12(byDay[k]) ? `<span class="badge ok">${l.dayOk}</span>` : (k === dayKey() ? "" : `<span class="badge low">${l.dayLow}</span>`)}</span></summary>
       <div class="kick-times">${byDay[k].sort((a, b) => a - b).map(t => `<span class="kt">${timeOf(t)}<button data-act="kickDel" data-t="${t}" aria-label="✕">✕</button></span>`).join("")}</div></details>`).join("")}</div>
       <p class="muted small" style="margin:10px 4px 0">${l.lowNote}<br>${l.tapToRemove}<br>${l.autoNote}</p>`
     : `<div class="empty"><div class="big">♡</div>${l.noKicks}</div>`);
@@ -308,7 +312,10 @@ function pregHTML() {
   const l = L(), p = pregnancy();
   if (!p) return `<h1>${l.pregTitle}</h1><div class="empty"><div class="big">🗓</div>${l.pregEmpty}<br><br><button class="btn" data-tab-go="settings">${l.goSettings}</button></div>`;
   const w = selWeek ?? p.weeks, s = sizeFor(w), C = 2 * Math.PI * 100;
+  const bag = S.bag || [], bagDone = bag.filter(i => i.done).length;
   return `<h1>${l.pregTitle}</h1>
+  <div class="tools"><button class="tool ${S.ctActive ? "live" : ""}" data-act="ct"><span>⏱</span><b>${l.ctTitle}</b></button>
+    <button class="tool" data-act="bag"><span>🧳</span><b>${l.bagTitle}</b>${bag.length ? `<small>${N(bagDone)}/${N(bag.length)}</small>` : ""}</button></div>
   <div class="ring"><svg viewBox="0 0 230 230"><circle cx="115" cy="115" r="100" fill="none" stroke="var(--accent-soft)" stroke-width="18"/>
     <circle class="ring-fill" cx="115" cy="115" r="100" fill="none" stroke="var(--accent)" stroke-width="18" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p.progress)}" style="--c:${C}"/></svg>
     <div class="in"><span class="muted small">${l.youAreIn}</span><span class="wk">${esc(l.weekBig(N(p.weeks)))}</span><b>${esc(l.andDays(N(p.days)))}</b><span class="muted small">${N(Math.round(p.progress * 100))}%</span></div></div>
@@ -561,6 +568,63 @@ function apptICS(a) {
     notes: q ? l.apptQsHeader + "\n" + q : l.fromNabda, alarms: ["-P1D", "-PT2H"] }]));
 }
 
+// ---------------------------------------------------------------- contraction timer (طلق)
+const fmtDur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+let ctTimer = null;
+function ctStats() {
+  const list = S.contractions, hourAgo = Date.now() - 3600e3;
+  const recent = list.filter(c => c.s >= hourAgo);
+  const gaps = recent.map(c => list.indexOf(c)).filter(i => i > 0).map(i => list[i].s - list[i - 1].s);
+  const avgDur = recent.length ? recent.reduce((t, c) => t + (c.e - c.s), 0) / recent.length : 0;
+  const avgGap = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : 0;
+  // 5-1-1: about an hour of contractions, ≤5 min apart, ≥1 min long
+  const span = recent.length ? Date.now() - recent[0].s : 0;
+  const regular = recent.length >= 6 && span >= 50 * 60e3 && avgGap > 0 && avgGap <= 5.5 * 60e3 && avgDur >= 55e3;
+  return { recent, avgDur, avgGap, regular };
+}
+function ctHTML() {
+  const l = L(), active = S.ctActive, st = ctStats();
+  const rows = [...S.contractions].reverse().slice(0, 20).map((c, i, arr) => {
+    const prev = S.contractions[S.contractions.length - 2 - i];
+    return `<div class="item"><span class="grow">${timeOf(c.s)}</span><span class="ct-cell"><span class="muted small">${l.ctDuration}</span><b>${fmtDur(c.e - c.s)}</b></span>
+      <span class="ct-cell"><span class="muted small">${l.ctInterval}</span><b>${prev ? fmtDur(c.s - prev.s) : "—"}</b></span></div>`;
+  }).join("");
+  return `${st.regular ? `<div class="alert">⚠️ ${l.ct511}</div>` : ""}
+    <div class="ct-big ${active ? "on" : ""}" data-act="ctToggle"><div class="ct-time" id="ctTime">${active ? fmtDur(Date.now() - active) : "0:00"}</div>
+      <div class="ct-lbl">${active ? l.ctStop : l.ctStart}</div></div>
+    ${active ? `<div class="center muted small" style="margin-top:6px">${l.ctRunning}</div>` : `<p class="muted small center">${l.ctIntro}</p>`}
+    ${st.recent.length ? `<div class="card" style="margin-top:12px"><div class="kv"><span class="muted">${l.ctAvg}</span><b>${esc(l.ctLasts(fmtDur(st.avgDur)))}${st.avgGap ? " · " + esc(l.ctEvery(fmtDur(st.avgGap))) : ""}</b></div></div>` : ""}
+    ${rows ? `<div class="list" style="margin-top:12px">${rows}</div><button class="btn soft block" style="margin-top:10px" data-act="ctClear">${l.ctClear}</button>` : `<div class="empty" style="padding:20px">${l.ctEmpty}</div>`}
+    <p class="muted small">${l.ctNote}</p>`;
+}
+function openCT() { openSheet(L().ctTitle, `<div id="ctBox">${ctHTML()}</div>`); ctTick(); }
+function ctTick() {
+  clearInterval(ctTimer);
+  if (!S.ctActive) return;
+  ctTimer = setInterval(() => { const t = $("#ctTime"); if (!t || !S.ctActive) return clearInterval(ctTimer); t.textContent = fmtDur(Date.now() - S.ctActive); }, 250);
+}
+
+// ---------------------------------------------------------------- hospital bag (شنطة الولادة)
+const BAG_DEFAULT = { papers: ["id", "file", "insurance"], mom: ["nightgown", "bra", "pads", "undies", "slippers", "toiletries", "charger", "snacks", "clothesHome"],
+  baby: ["bodies", "hats", "socks", "swaddle", "diapers", "wipes", "babyOut", "carSeat"] };
+function bagItems() {
+  if (!S.bag) { S.bag = []; for (const [g, keys] of Object.entries(BAG_DEFAULT)) keys.forEach(k => S.bag.push({ id: uid(), g, key: k, done: false })); save(); }
+  return S.bag;
+}
+const bagLabel = it => it.key ? L().bagItems[it.key] : it.text;
+function bagHTML() {
+  const l = L(), items = bagItems(), done = items.filter(i => i.done).length;
+  const groups = [["papers", l.bagPapers], ["mom", l.bagMom], ["baby", l.bagBaby], ["mine", l.bagMine]];
+  return `<div class="row between"><b>${esc(l.bagProgress(N(done), N(items.length)))}</b></div>
+    <div class="progress" style="margin:8px 0 4px"><div style="width:${items.length ? (done / items.length * 100).toFixed(1) : 0}%"></div></div>
+    ${groups.map(([g, t]) => { const gi = items.filter(i => i.g === g); return gi.length ? `<div class="sec-title">${t}</div><div class="list">${gi.map(i => `
+      <div class="item"><button class="check ${i.done ? "on" : ""}" data-act="bagToggle" data-id="${i.id}">${i.done ? "✓" : ""}</button>
+      <span class="grow ${i.done ? "asked" : ""}">${esc(bagLabel(i))}</span><button class="xbtn" data-act="bagDel" data-id="${i.id}" aria-label="${l.del}">✕</button></div>`).join("")}</div>` : ""; }).join("")}
+    <div class="row" style="margin-top:10px"><label class="field grow" style="margin:0"><input id="bagNew" placeholder="${l.bagAdd}"></label><button class="iconbtn" data-act="bagAdd">+</button></div>`;
+}
+function openBag() { openSheet(L().bagTitle, `<div id="bagBox">${bagHTML()}</div>`); }
+const bagRefresh = () => { const b = $("#bagBox"); if (b) b.innerHTML = bagHTML(); };
+
 // ---------------------------------------------------------------- settings + onboarding
 let pregMode = "w";
 function pregEditorHTML() {
@@ -632,6 +696,16 @@ function onboardingHTML() {
 
 // ---------------------------------------------------------------- events
 const actions = {
+  ct: openCT, bag: openBag,
+  ctToggle: () => {
+    if (S.ctActive) { S.contractions.push({ s: S.ctActive, e: Date.now() }); S.ctActive = null; }
+    else S.ctActive = Date.now();
+    save(); haptic(); $("#ctBox").innerHTML = ctHTML(); ctTick();
+  },
+  ctClear: async () => { if (!await askConfirm(L().ctConfirmClear, L().del)) return; S.contractions = []; S.ctActive = null; save(); $("#ctBox").innerHTML = ctHTML(); },
+  bagToggle: el => { const i = bagItems().find(x => x.id === el.dataset.id); if (i) { i.done = !i.done; save(); haptic(); bagRefresh(); } },
+  bagDel: el => { S.bag = bagItems().filter(x => x.id !== el.dataset.id); save(); bagRefresh(); },
+  bagAdd: () => { const t = $("#bagNew").value.trim(); if (!t) return; bagItems().push({ id: uid(), g: "mine", text: t, done: false }); save(); bagRefresh(); },
   kick, session: openSession, history: openHistory, sessStart, sessTap, closeSheet,
   kickMinus: () => {
     const k = dayKey(); let i = -1;

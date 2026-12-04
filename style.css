@@ -290,3 +290,24 @@ path.draw { stroke-dasharray: 1; animation: draw 1s var(--ease) both; }
 .asked { color: var(--muted); }
 .dlg-input { width: 100%; border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; font: inherit; font-size: 16px; margin: 6px 0 10px; outline: 0; resize: vertical; }
 .dlg-input:focus { border-color: var(--accent-mid); }
+
+/* tools: contraction timer + hospital bag */
+.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 12px; }
+.tool { background: var(--card); border-radius: 18px; padding: 12px; display: flex; align-items: center; gap: 8px; box-shadow: 0 1px 0 var(--line); text-align: start;
+        transition: transform .18s var(--ease); }
+.tool:active { transform: scale(.97); }
+.tool span { font-size: 22px; } .tool b { font-size: 14px; flex: 1; } .tool small { color: var(--accent); font-weight: 800; }
+.tool.live { background: #fff1e6; box-shadow: 0 0 0 2px #E8952C inset; animation: livepulse 1.4s ease-in-out infinite; }
+@keyframes livepulse { 50% { box-shadow: 0 0 0 4px #E8952C55 inset } }
+.ct-big { width: 210px; height: 210px; border-radius: 50%; margin: 6px auto 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          background: radial-gradient(circle at 50% 40%, #fff, var(--accent-soft)); box-shadow: 0 14px 30px color-mix(in srgb, var(--accent) 22%, transparent), inset 0 0 0 2px var(--accent-mid);
+          cursor: pointer; transition: transform .2s var(--spring), background .3s; }
+.ct-big:active { transform: scale(.95); }
+.ct-big.on { background: radial-gradient(circle at 50% 40%, #fff, #ffe2c7); box-shadow: 0 14px 30px #E8952C44, inset 0 0 0 3px #E8952C; animation: ctbreath 2s ease-in-out infinite; }
+@keyframes ctbreath { 50% { transform: scale(1.03) } }
+.ct-time { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; direction: ltr; }
+.ct-lbl { font-weight: 800; color: var(--accent); margin-top: 2px; }
+.ct-big.on .ct-lbl { color: #c86b12; }
+.ct-cell { display: flex; flex-direction: column; align-items: center; min-width: 62px; }
+.ct-cell b { direction: ltr; }
+.alert { background: #fff1e6; color: #8a4a08; border-radius: 16px; padding: 12px 14px; font-weight: 700; margin-bottom: 10px; line-height: 1.6; box-shadow: inset 0 0 0 1.5px #f3c48e; }
